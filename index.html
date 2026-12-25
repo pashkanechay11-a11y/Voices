@@ -6,7 +6,7 @@
 <title>Тихий сектор</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#9fe8a8;font:15px monospace;touch-action:none;user-select:none;-webkit-user-select:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
 #hud{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;pointer-events:none;text-shadow:0 0 4px #000}
 #msg{position:fixed;left:10px;right:10px;top:22%;text-align:center;pointer-events:none;text-shadow:0 0 6px #000}
 #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#9fe8a888}
@@ -21,6 +21,8 @@ button:disabled{opacity:.35}
 .bar{width:min(90%,420px);height:12px;border:1px solid #9fe8a8}
 .bar i{display:block;height:100%;width:0;background:#9fe8a8}
 #start{display:flex}
+#mapbtn{position:fixed;right:12px;top:calc(8px + env(safe-area-inset-top));padding:8px 14px}
+#mc{position:static;width:min(78vh,92vw);height:min(78vh,92vw);border:2px solid #9fe8a8}
 </style>
 </head>
 <body>
@@ -28,6 +30,8 @@ button:disabled{opacity:.35}
 <div id="hud"></div><div id="msg"></div><div id="cross"></div>
 <div id="stick"><div id="knob"></div></div>
 <button id="act"></button>
+<button id="mapbtn">Карта</button>
+<div class="panel" id="map"><canvas id="mc" width="120" height="120"></canvas><button id="mclose">Закрыть</button></div>
 
 <div class="panel" id="term">
   <div>ТЕРМИНАЛ ПРИЁМА</div>
@@ -50,7 +54,7 @@ button:disabled{opacity:.35}
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const cv=$('c'), gl=cv.getContext('webgl',{antialias:true});
+const cv=$('c'), gl=cv.getContext('webgl',{antialias:false});
 if(!gl){$('start').textContent='Этот браузер не поддерживает WebGL.';throw new Error('no webgl')}
 
 // ---------- шейдеры ----------
@@ -77,15 +81,10 @@ precision mediump float;
 varying vec3 vC,vN,vW; varying float vE,vZ;
 uniform vec3 uCam,uSky; uniform float uLamp,uDay;
 float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
-float noise(vec3 x){
-  vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
-  return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
-             mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
-}
 void main(){
   if(vE>.5){gl_FragColor=vec4(vC,1.);return;}
   float dist=length(vW-uCam);
-  float tex=noise(vW*.7)*.45+noise(vW*3.1)*.35+noise(vW*13.)*.2*clamp(1.-dist/30.,0.,1.);
+  float tex=hash(floor(vW*8.+.5))*.35+hash(floor(vW*2.+.25))*.4+hash(floor(vW*.5+.125))*.25;
   vec3 base=vC*(.6+.8*tex);
   vec3 n=normalize(vN);
   float sun=abs(dot(n,normalize(vec3(.45,.75,.3))));
@@ -97,7 +96,7 @@ void main(){
     light=vec3(.22)+vec3(1.15,.92,.65)*uLamp*max(1.-length(l)/8.,0.)*(.6+.6*abs(dot(n,normalize(l))));
   }
   float fog=clamp((dist-14.)/95.,0.,1.);
-  gl_FragColor=vec4(mix(base*light,uSky,fog),1.);
+  gl_FragColor=vec4(floor(mix(base*light,uSky,fog)*32.+.5)/32.,1.);
 }`;
 function shader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
@@ -133,6 +132,14 @@ const solids=[];               // [x1,z1,x2,z2]
 const solid=(x,z,w,t)=>solids.push([x,z,x+w,z+t]);
 const DISHES=[[-20,-18],[19,-22],[2,-36]];
 
+const LAKE=[24,28,9], MAST=[38,12], HOUSE=[-38,18], CAR=[-4,30];
+const ROADS=[[0,3,0,52],[0,18,-34,18],[0,14,36,12],[0,-3,2,-32],[0,-5,-19,-15],[0,-5,18,-19]];
+function nearRoad(x,z,d){return ROADS.some(([a,b,c,e])=>{
+  const u=c-a,v=e-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v)));
+  return Math.hypot(x-a-u*t,z-b-v*t)<d})}
+const busy=(x,z)=>Math.hypot(x-LAKE[0],z-LAKE[1])<LAKE[2]+2||nearRoad(x,z,2.5)||
+  [MAST,HOUSE,CAR].some(p=>Math.hypot(x-p[0],z-p[1])<7);
+const TREES=[];
 const world=mesh(({tri,quad,box})=>{
   for(let x=-60;x<60;x+=4)for(let z=-60;z<60;z+=4){
     const k=.8+rnd()*.35;
@@ -140,11 +147,41 @@ const world=mesh(({tri,quad,box})=>{
   }
   for(let i=0;i<3500;i++){
     const x=rnd()*80-40,z=rnd()*80-40;
-    if(Math.abs(x)<5&&Math.abs(z)<4)continue;
+    if((Math.abs(x)<5&&Math.abs(z)<4)||Math.hypot(x-LAKE[0],z-LAKE[1])<LAKE[2]||nearRoad(x,z,1.2))continue;
     const h=.15+rnd()*.3,k=.8+rnd()*.5,c=[.3*k,.4*k,.17*k];
     tri([x-.08,0,z],[x+.08,0,z],[x+(rnd()-.5)*.2,h,z],c);
     tri([x,0,z-.08],[x,0,z+.08],[x,h*.8,z+(rnd()-.5)*.2],c);
   }
+  // дороги
+  ROADS.forEach(([a,b,c,e],i)=>{
+    const l=Math.hypot(c-a,e-b),px=-(e-b)/l,pz=(c-a)/l,y=.02+i*.002;
+    quad([a+px,y,b+pz],[c+px,y,e+pz],[c-px,y,e-pz],[a-px,y,b-pz],[.36,.28,.18]);
+  });
+  // озеро
+  const [lx,lz,lr]=LAKE;
+  for(let i=0;i<16;i++){
+    const p=(j,R,y)=>[lx+Math.cos(j/16*6.283)*R,y,lz+Math.sin(j/16*6.283)*R];
+    tri([lx,.05,lz],p(i,lr,.05),p(i+1,lr,.05),[.12,.25,.38]);
+    quad(p(i,lr,.04),p(i,lr+1.2,.03),p(i+1,lr+1.2,.03),p(i+1,lr,.04),[.45,.4,.27]);
+  }
+  solid(lx-lr*.75,lz-lr*.75,lr*1.5,lr*1.5);solid(lx-lr,lz-lr*.4,lr*2,lr*.8);solid(lx-lr*.4,lz-lr,lr*.8,lr*2);
+  // радиомачта
+  const [mx,mz]=MAST;
+  for(const a of [-1,1])for(const b of [-1,1])box(mx+a-.12,0,mz+b-.12,.24,9,.24,[.6,.22,.16]);
+  for(let y=1.5;y<=9;y+=1.5)box(mx-1.1,y,mz-1.1,2.2,.12,2.2,[.55,.55,.55]);
+  box(mx-.15,9,mz-.15,.3,7,.3,[.65,.65,.68]);solid(mx-1.2,mz-1.2,2.4,2.4);
+  // заброшенный дом
+  const [hx,hz]=HOUSE,wood=[.34,.24,.15];
+  const H=(x,z,w,t,h=2.6)=>{box(hx+x,0,hz+z,w,h,t,wood);solid(hx+x,hz+z,w,t)};
+  H(-3,-3,6,.25);H(-3,-3,.25,6);H(-3,2.75,6,.25,1.1);H(2.75,-3,.25,2.2);H(2.75,.8,.25,2.2,1.6);
+  for(let i=0;i<5;i++)box(hx-3.3+i*1.1,2.6+i*.12,hz-3.3,1,.15,3.6-i*.4,[.2,.14,.12]);
+  box(hx-2,0,hz-2,1.6,.8,1,[.25,.18,.1]);solid(hx-2,hz-2,1.6,1);
+  // брошенный грузовик
+  const [cx,cz]=CAR;
+  box(cx-1.2,.5,cz-2,2.4,.9,4,[.28,.36,.24]);box(cx-1.1,1.4,cz-2,2.2,1.1,1.5,[.24,.3,.2]);
+  box(cx-1,1.8,cz-2.02,2,.55,.02,[.08,.1,.13]);
+  for(const a of [-1.35,1])for(const b of [-1.6,.9])box(cx+a,0,cz+b,.35,.8,.8,[.06,.06,.06]);
+  solid(cx-1.35,cz-2,2.7,4);
   // холмы на горизонте
   for(let i=0;i<28;i++){
     const a=i/28*6.283,x=Math.cos(a)*95,z=Math.sin(a)*95,h=10+rnd()*16,R=22+rnd()*10;
@@ -189,7 +226,8 @@ const world=mesh(({tri,quad,box})=>{
   // деревья
   for(let i=0;i<260;i++){
     const a=rnd()*Math.PI*2,r=30+rnd()*28,x=Math.cos(a)*r,z=Math.sin(a)*r;
-    if(DISHES.some(d=>Math.hypot(x-d[0],z-d[1])<8))continue;
+    if(DISHES.some(d=>Math.hypot(x-d[0],z-d[1])<8)||busy(x,z))continue;
+    TREES.push([x,z]);
     const h=4+rnd()*4,s=1+rnd();
     box(x-.15,0,z-.15,.3,1.2,.3,[.22,.14,.1]);solid(x-.3,z-.3,.6,.6);
     for(let k=0;k<3;k++){
@@ -299,6 +337,30 @@ function press(){
   if(a==='term')openTerm();else if(a==='sleep')sleep();
 }
 
+// ---------- карта ----------
+function drawMap(){
+  const g=$('mc').getContext('2d'),X=v=>Math.round(v+60);
+  const dot=(x,z,c,w=3)=>{g.fillStyle=c;g.fillRect(X(x)-(w>>1),X(z)-(w>>1),w,w)};
+  const line=(a,b,c,e,col,w)=>{const n=Math.ceil(Math.hypot(c-a,e-b));for(let i=0;i<=n;i++)dot(a+(c-a)*i/n,b+(e-b)*i/n,col,w)};
+  g.fillStyle='#26361c';g.fillRect(0,0,120,120);
+  for(const [x,z] of TREES)dot(x,z,'#12200f',2);
+  for(const rd of ROADS)line(...rd,'#7a6240',2);
+  g.fillStyle='#2b5a80';
+  for(let x=-LAKE[2];x<=LAKE[2];x++)for(let z=-LAKE[2];z<=LAKE[2];z++)
+    if(Math.hypot(x,z)<=LAKE[2])g.fillRect(X(LAKE[0]+x),X(LAKE[1]+z),1,1);
+  dot(0,0,'#d8d8c8',7);dot(...HOUSE,'#8a5a30',6);dot(...CAR,'#7f9a60',3);dot(...MAST,'#e05040',4);
+  DISHES.forEach(([x,z],i)=>dot(x,z,i===broken&&Math.sin(time*6)>0?'#ff2a1a':'#c8ccd8',5));
+  g.font='7px monospace';g.textAlign='center';g.fillStyle='#fff';
+  g.fillText('База',X(0),X(-6));g.fillText('Дом',X(HOUSE[0]),X(HOUSE[1]-6));g.fillText('Мачта',X(MAST[0]),X(MAST[1]-5));
+  g.fillText('Озеро',X(LAKE[0]),X(LAKE[1]+2));
+  DISHES.forEach(([x,z],i)=>g.fillText(i+1,X(x),X(z-4)));
+  for(let i=0;i<5;i++)dot(P.x-Math.sin(P.yaw)*i,P.z-Math.cos(P.yaw)*i,'#ffe040',i<2?3:1);
+}
+const mapOpen=()=>$('map').style.display==='flex';
+function toggleMap(){if(!running||$('term').style.display==='flex')return;$('map').style.display=mapOpen()?'none':'flex'}
+$('mapbtn').onclick=toggleMap;$('mclose').onclick=toggleMap;
+addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)toggleMap()});
+
 // ---------- управление ----------
 let moveId=null,lookId=null,mo=[0,0],mv=[0,0],lp=[0,0];
 function look(dx,dy){P.yaw-=dx*.006;P.pitch=Math.max(-1.2,Math.min(1.2,P.pitch-dy*.006))}
@@ -392,7 +454,7 @@ function update(dt){
 
 let dayLight=1;
 function render(){
-  const k=Math.min(devicePixelRatio||1,1.5),w=Math.max(1,Math.round(innerWidth*k)),h=Math.max(1,Math.round(innerHeight*k));
+  const h=360,w=Math.max(1,Math.round(h*innerWidth/innerHeight));
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
   gl.viewport(0,0,w,h);gl.enable(gl.DEPTH_TEST);
   dayLight+=([1,.55,.2,0][got]-dayLight)*.01;
@@ -402,6 +464,7 @@ function render(){
   gl.uniform3f(U.uCam,P.x,1.7,P.z);gl.uniform1f(U.uYaw,P.yaw);gl.uniform1f(U.uPitch,P.pitch);
   gl.uniform1f(U.uAsp,w/h);gl.uniform1f(U.uLamp,lamp*(Math.random()<.004*day?.3:1));
   if(dayLight<.3)draw(stars,P.x,0,P.z);draw(world);
+  if(Math.sin(time*2)>0)draw(beacon,MAST[0],16,MAST[1]);
   if(broken>=0&&Math.sin(time*6)>0)draw(beacon,DISHES[broken][0],9,DISHES[broken][1]+2);
   if(fig){
     draw(figure,fig.x,0,fig.z);
@@ -415,6 +478,7 @@ let last=performance.now();
 function frame(t){
   const dt=Math.min(.05,(t-last)/1000);last=t;
   if(running)update(dt);
+  if(mapOpen())drawMap();
   render();requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
