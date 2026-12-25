@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+// Игра лежит в корне репозитория, в APK копируется при сборке
+def gameAssets = layout.buildDirectory.dir('gameAssets')
+tasks.register('copyGame', Copy) {
+    from rootProject.file('../index.html')
+    into gameAssets
+}
+
+android {
+    namespace 'ru.quietsector.game'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ru.quietsector.game'
+        minSdk 24
+        targetSdk 35
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName '0.2'
+    }
+    sourceSets { main { assets.srcDirs += gameAssets.get().asFile } }
+}
+tasks.named('preBuild') { dependsOn 'copyGame' }

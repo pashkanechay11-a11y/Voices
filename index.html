@@ -6,7 +6,7 @@
 <title>Тихий сектор</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#9fe8a8;font:15px monospace;touch-action:none;user-select:none;-webkit-user-select:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 #hud{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;pointer-events:none;text-shadow:0 0 4px #000}
 #msg{position:fixed;left:10px;right:10px;top:22%;text-align:center;pointer-events:none;text-shadow:0 0 6px #000}
 #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#9fe8a888}
@@ -50,49 +50,61 @@ button:disabled{opacity:.35}
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const cv=$('c'), gl=cv.getContext('webgl',{antialias:false});
+const cv=$('c'), gl=cv.getContext('webgl',{antialias:true});
 if(!gl){$('start').textContent='Этот браузер не поддерживает WebGL.';throw new Error('no webgl')}
 
 // ---------- шейдеры ----------
 const VS=`
 attribute vec3 aP,aN,aC; attribute float aE;
-uniform vec3 uCam,uOff; uniform float uYaw,uPitch,uAsp,uLamp;
-varying vec3 vC,vI,vW;
+uniform vec3 uCam,uOff; uniform float uYaw,uPitch,uAsp;
+varying vec3 vC,vN,vW; varying float vE,vZ;
 void main(){
-  vec3 w=aP+uOff;
-  vec3 d=w-uCam;
+  vec3 w=aP+uOff, d=w-uCam;
   float c=cos(uYaw),s=sin(uYaw);
   vec3 v=vec3(c*d.x-s*d.z,d.y,s*d.x+c*d.z);
   float cp=cos(uPitch),sp=sin(uPitch);
   v=vec3(v.x,cp*v.y+sp*v.z,-sp*v.y+cp*v.z);
-  float dist=length(v);
-  float moon=max(dot(aN,normalize(vec3(.4,.8,.3))),0.);
-  vec3 light=vec3(.10,.13,.20)+vec3(.12,.15,.24)*moon;
-  float cone=smoothstep(.82,.96,-v.z/max(dist,.001));
-  light+=vec3(1.,.93,.75)*cone*max(1.-dist/24.,0.);
-  vec3 room=vec3(.25)+vec3(1.2,.95,.65)*uLamp*max(1.-length(w-vec3(0.,2.7,0.))/8.,0.);
-  vI=aC*room; vW=w;
-  float fog=clamp((dist-8.)/55.,0.,1.);
-  vC=mix(aC*light,vec3(.025,.035,.06),fog);
-  if(aE>.5){vC=aC;vI=aC;}
-  float n=.1,f=200.,k=1.35;
+  vC=aC; vN=aN; vW=w; vE=aE; vZ=-v.z;
+  float n=.1,f=300.,k=1.35;
   gl_Position=vec4(v.x*k/uAsp,v.y*k,-v.z*(f+n)/(f-n)-2.*f*n/(f-n),-v.z);
-  if(gl_Position.w>n){ // дрожание вершин в духе старых консолей
-    vec2 g=vec2(160.*uAsp,160.);
-    gl_Position.xy=floor(gl_Position.xy/gl_Position.w*g+.5)/g*gl_Position.w;
-  }
 }`;
-const FS=`precision mediump float; varying vec3 vC,vI,vW;
+const FS=`
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec3 vC,vN,vW; varying float vE,vZ;
+uniform vec3 uCam,uSky; uniform float uLamp,uDay;
+float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float noise(vec3 x){
+  vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+  return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
+}
 void main(){
-  bool inside=abs(vW.x)<3.85&&abs(vW.z)<2.85&&vW.y<3.05;
-  gl_FragColor=vec4(floor((inside?vI:vC)*32.+.5)/32.,1.);
+  if(vE>.5){gl_FragColor=vec4(vC,1.);return;}
+  float dist=length(vW-uCam);
+  float tex=noise(vW*.7)*.45+noise(vW*3.1)*.35+noise(vW*13.)*.2*clamp(1.-dist/30.,0.,1.);
+  vec3 base=vC*(.6+.8*tex);
+  vec3 n=normalize(vN);
+  float sun=abs(dot(n,normalize(vec3(.45,.75,.3))));
+  vec3 light=mix(vec3(.10,.13,.20),vec3(.55,.60,.68),uDay)+mix(vec3(.10,.13,.22),vec3(.75,.68,.55),uDay)*sun;
+  float cone=smoothstep(.83,.97,vZ/max(dist,.001));
+  light+=vec3(1.,.93,.78)*cone*max(1.-dist/26.,0.)*(1.-uDay*.85);
+  if(abs(vW.x)<3.85&&abs(vW.z)<2.85&&vW.y<3.05){
+    vec3 l=vec3(0.,2.7,0.)-vW;
+    light=vec3(.22)+vec3(1.15,.92,.65)*uLamp*max(1.-length(l)/8.,0.)*(.6+.6*abs(dot(n,normalize(l))));
+  }
+  float fog=clamp((dist-14.)/95.,0.,1.);
+  gl_FragColor=vec4(mix(base*light,uSky,fog),1.);
 }`;
 function shader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
 const prog=gl.createProgram();
 gl.attachShader(prog,shader(gl.VERTEX_SHADER,VS));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,FS));
 gl.linkProgram(prog);gl.useProgram(prog);
-const U={};['uCam','uOff','uYaw','uPitch','uAsp','uLamp'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+const U={};['uCam','uOff','uYaw','uPitch','uAsp','uLamp','uDay','uSky'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
 const A=['aP','aN','aC','aE'].map(n=>gl.getAttribLocation(prog,n));
 
 // ---------- геометрия ----------
@@ -124,7 +136,22 @@ const DISHES=[[-20,-18],[19,-22],[2,-36]];
 const world=mesh(({tri,quad,box})=>{
   for(let x=-60;x<60;x+=4)for(let z=-60;z<60;z+=4){
     const k=.8+rnd()*.35;
-    quad([x,0,z+4],[x+4,0,z+4],[x+4,0,z],[x,0,z],[.55*k,.6*k,.68*k]);
+    quad([x,0,z+4],[x+4,0,z+4],[x+4,0,z],[x,0,z],[.27*k,.34*k,.17*k]);
+  }
+  for(let i=0;i<3500;i++){
+    const x=rnd()*80-40,z=rnd()*80-40;
+    if(Math.abs(x)<5&&Math.abs(z)<4)continue;
+    const h=.15+rnd()*.3,k=.8+rnd()*.5,c=[.3*k,.4*k,.17*k];
+    tri([x-.08,0,z],[x+.08,0,z],[x+(rnd()-.5)*.2,h,z],c);
+    tri([x,0,z-.08],[x,0,z+.08],[x,h*.8,z+(rnd()-.5)*.2],c);
+  }
+  // холмы на горизонте
+  for(let i=0;i<28;i++){
+    const a=i/28*6.283,x=Math.cos(a)*95,z=Math.sin(a)*95,h=10+rnd()*16,R=22+rnd()*10;
+    for(let j=0;j<10;j++){
+      const p=q=>[x+Math.cos(q/10*6.283)*R,-.1,z+Math.sin(q/10*6.283)*R];
+      tri(p(j+1),p(j),[x,h,z],[.17,.24,.16]);
+    }
   }
   // бункер
   const wall=[.42,.45,.4];
@@ -167,8 +194,8 @@ const world=mesh(({tri,quad,box})=>{
     box(x-.15,0,z-.15,.3,1.2,.3,[.22,.14,.1]);solid(x-.3,z-.3,.6,.6);
     for(let k=0;k<3;k++){
       const y=1+k*h*.22,w=s*(1-k*.22),top=[x,y+h*.42,z],c=[.1,.24+k*.03,.19];
-      const q=[[x-w,y,z-w],[x+w,y,z-w],[x+w,y,z+w],[x-w,y,z+w]];
-      for(let j=0;j<4;j++)tri(q[(j+1)%4],q[j],top,c);
+      const q=j=>[x+Math.cos(j/9*6.283)*w*1.3,y,z+Math.sin(j/9*6.283)*w*1.3];
+      for(let j=0;j<9;j++)tri(q(j+1),q(j),top,c);
     }
   }
 });
@@ -198,7 +225,7 @@ function draw(m,x=0,y=0,z=0){
 // ---------- звук (всё синтезируется) ----------
 let ac,staticGain,toneGain,tone;
 function initAudio(){
-  if(ac)return;
+  if(ac){ac.resume();return}
   const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
   ac=new C();
   const b=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate),d=b.getChannelData(0);
@@ -363,14 +390,18 @@ function update(dt){
   $('hud').textContent=`Смена ${day} · Сигналы ${got}/3`+(broken>=0?` · АВАРИЯ: антенна ${broken+1}`:got>=3?' · идите спать':'');
 }
 
+let dayLight=1;
 function render(){
-  const h=300,w=Math.max(1,Math.round(h*innerWidth/innerHeight));
+  const k=Math.min(devicePixelRatio||1,1.5),w=Math.max(1,Math.round(innerWidth*k)),h=Math.max(1,Math.round(innerHeight*k));
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
   gl.viewport(0,0,w,h);gl.enable(gl.DEPTH_TEST);
-  gl.clearColor(.025,.035,.06,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  dayLight+=([1,.55,.2,0][got]-dayLight)*.01;
+  const sky=[[.018,.028,.055],[.55,.68,.8]],mix=sky[0].map((v,i)=>v+(sky[1][i]-v)*dayLight);
+  gl.uniform3f(U.uSky,...mix);gl.uniform1f(U.uDay,dayLight);
+  gl.clearColor(...mix,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform3f(U.uCam,P.x,1.7,P.z);gl.uniform1f(U.uYaw,P.yaw);gl.uniform1f(U.uPitch,P.pitch);
   gl.uniform1f(U.uAsp,w/h);gl.uniform1f(U.uLamp,lamp*(Math.random()<.004*day?.3:1));
-  draw(stars,P.x,0,P.z);draw(world);
+  if(dayLight<.3)draw(stars,P.x,0,P.z);draw(world);
   if(broken>=0&&Math.sin(time*6)>0)draw(beacon,DISHES[broken][0],9,DISHES[broken][1]+2);
   if(fig){
     draw(figure,fig.x,0,fig.z);
@@ -378,6 +409,7 @@ function render(){
   if(ufoT>0)draw(ufo,-30+(6-ufoT)*10,34,-60);
 }
 
+document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
 newSignal();
 let last=performance.now();
 function frame(t){
