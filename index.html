@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Тихий сектор</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#9fe8a8;font:15px monospace;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#hud{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;pointer-events:none;text-shadow:0 0 4px #000}
+#msg{position:fixed;left:10px;right:10px;top:22%;text-align:center;pointer-events:none;text-shadow:0 0 6px #000}
+#cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#9fe8a888}
+#stick{position:fixed;width:110px;height:110px;margin:-55px;border:2px solid #9fe8a844;border-radius:50%;display:none;pointer-events:none}
+#knob{position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:#9fe8a866}
+button{font:inherit;color:#9fe8a8;background:#0b1a0fdd;border:1px solid #9fe8a8;border-radius:6px;padding:12px 18px}
+button:disabled{opacity:.35}
+#act{position:fixed;right:18px;bottom:calc(40px + env(safe-area-inset-bottom));display:none;min-width:120px}
+.panel{position:fixed;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:12px;background:#020805f2;text-align:center;overflow:auto;justify-content:safe center}
+@media(max-height:500px){.panel{gap:6px}.panel h1{margin:0}.panel p{margin:2px}.panel input{height:26px}.panel button{padding:7px 16px}}
+.panel input{width:min(90%,420px);height:36px;accent-color:#9fe8a8}
+.bar{width:min(90%,420px);height:12px;border:1px solid #9fe8a8}
+.bar i{display:block;height:100%;width:0;background:#9fe8a8}
+#start{display:flex}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div><div id="msg"></div><div id="cross"></div>
+<div id="stick"><div id="knob"></div></div>
+<button id="act"></button>
+
+<div class="panel" id="term">
+  <div>ТЕРМИНАЛ ПРИЁМА</div>
+  <div id="tinfo"></div>
+  <label for="f">Частота</label><input type="range" id="f" min="0" max="100" value="50">
+  <label for="p">Поляризация</label><input type="range" id="p" min="0" max="100" value="50">
+  <div>Чёткость</div><div class="bar"><i id="q"></i></div>
+  <button id="dl">Записать</button>
+  <div class="bar"><i id="prog"></i></div>
+  <button id="close">Отойти</button>
+</div>
+
+<div class="panel" id="start">
+  <h1>ТИХИЙ СЕКТОР</h1>
+  <p>Вы дежурный на дальней станции.<br>Запишите 3 сигнала и ложитесь спать.</p>
+  <p>Слева — идти, справа — осматриваться.<br>На компьютере: WASD, мышь, E.</p>
+  <button id="go">Начать смену</button>
+</div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const cv=$('c'), gl=cv.getContext('webgl',{antialias:false});
+if(!gl){$('start').textContent='Этот браузер не поддерживает WebGL.';throw new Error('no webgl')}
+
+// ---------- шейдеры ----------
+const VS=`
+attribute vec3 aP,aN,aC; attribute float aE;
+uniform vec3 uCam,uOff; uniform float uYaw,uPitch,uAsp,uLamp;
+varying vec3 vC,vI,vW;
+void main(){
+  vec3 w=aP+uOff;
+  vec3 d=w-uCam;
+  float c=cos(uYaw),s=sin(uYaw);
+  vec3 v=vec3(c*d.x-s*d.z,d.y,s*d.x+c*d.z);
+  float cp=cos(uPitch),sp=sin(uPitch);
+  v=vec3(v.x,cp*v.y+sp*v.z,-sp*v.y+cp*v.z);
+  float dist=length(v);
+  float moon=max(dot(aN,normalize(vec3(.4,.8,.3))),0.);
+  vec3 light=vec3(.10,.13,.20)+vec3(.12,.15,.24)*moon;
+  float cone=smoothstep(.82,.96,-v.z/max(dist,.001));
+  light+=vec3(1.,.93,.75)*cone*max(1.-dist/24.,0.);
+  vec3 room=vec3(.25)+vec3(1.2,.95,.65)*uLamp*max(1.-length(w-vec3(0.,2.7,0.))/8.,0.);
+  vI=aC*room; vW=w;
+  float fog=clamp((dist-8.)/55.,0.,1.);
+  vC=mix(aC*light,vec3(.025,.035,.06),fog);
+  if(aE>.5){vC=aC;vI=aC;}
+  float n=.1,f=200.,k=1.35;
+  gl_Position=vec4(v.x*k/uAsp,v.y*k,-v.z*(f+n)/(f-n)-2.*f*n/(f-n),-v.z);
+  if(gl_Position.w>n){ // дрожание вершин в духе старых консолей
+    vec2 g=vec2(160.*uAsp,160.);
+    gl_Position.xy=floor(gl_Position.xy/gl_Position.w*g+.5)/g*gl_Position.w;
+  }
+}`;
+const FS=`precision mediump float; varying vec3 vC,vI,vW;
+void main(){
+  bool inside=abs(vW.x)<3.85&&abs(vW.z)<2.85&&vW.y<3.05;
+  gl_FragColor=vec4(floor((inside?vI:vC)*32.+.5)/32.,1.);
+}`;
+function shader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
+const prog=gl.createProgram();
+gl.attachShader(prog,shader(gl.VERTEX_SHADER,VS));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);gl.useProgram(prog);
+const U={};['uCam','uOff','uYaw','uPitch','uAsp','uLamp'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+const A=['aP','aN','aC','aE'].map(n=>gl.getAttribLocation(prog,n));
+
+// ---------- геометрия ----------
+function mesh(build){
+  const d=[];
+  function tri(a,b,c,col,e){
+    const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+    const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+    const l=Math.hypot(...n)||1;
+    for(const p of [a,b,c])d.push(...p,n[0]/l,n[1]/l,n[2]/l,...col,e?1:0);
+  }
+  const quad=(a,b,c,e,col,em)=>{tri(a,b,c,col,em);tri(a,c,e,col,em)};
+  function box(x,y,z,w,h,t,col,em){
+    const X=x+w,Y=y+h,Z=z+t;
+    quad([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z],col,em);quad([X,y,z],[x,y,z],[x,Y,z],[X,Y,z],col,em);
+    quad([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z],col,em);quad([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z],col,em);
+    quad([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z],col,em);quad([x,y,z],[X,y,z],[X,y,Z],[x,y,Z],col,em);
+  }
+  build({tri,quad,box});
+  const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.STATIC_DRAW);
+  return {buf,n:d.length/10};
+}
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const solids=[];               // [x1,z1,x2,z2]
+const solid=(x,z,w,t)=>solids.push([x,z,x+w,z+t]);
+const DISHES=[[-20,-18],[19,-22],[2,-36]];
+
+const world=mesh(({tri,quad,box})=>{
+  for(let x=-60;x<60;x+=4)for(let z=-60;z<60;z+=4){
+    const k=.8+rnd()*.35;
+    quad([x,0,z+4],[x+4,0,z+4],[x+4,0,z],[x,0,z],[.55*k,.6*k,.68*k]);
+  }
+  // бункер
+  const wall=[.42,.45,.4];
+  const W=(x,z,w,t)=>{box(x,0,z,w,3,t,wall);solid(x,z,w,t)};
+  W(-4,-3,8,.25);W(-4,-3,.25,6);W(3.75,-3,.25,6);W(-4,2.75,3.2,.25);W(.8,2.75,3.2,.25);
+  box(-.8,2.3,2.75,1.6,.7,.25,wall);
+  box(-4.2,3,-3.2,8.4,.25,6.4,[.22,.24,.26]);
+  box(-4,.01,-3,8,.02,6,[.3,.22,.15]);
+  box(-.3,2.85,-.3,.6,.1,.6,[1,.85,.55],true);
+  // стол и терминал
+  box(-1.4,0,-2.7,2.8,.85,.8,[.3,.2,.12]);solid(-1.4,-2.7,2.8,.8);
+  box(-.6,.85,-2.6,1.2,.8,.3,[.2,.2,.22]);
+  box(-.5,.95,-2.29,1,.6,.01,[.15,.75,.3],true);
+  box(-.4,.86,-2.15,.8,.05,.25,[.15,.15,.17]);
+  // кровать
+  box(-3.7,0,-.6,1.3,.45,2.4,[.25,.3,.45]);box(-3.6,.45,-.5,1.1,.15,.5,[.8,.8,.75]);solid(-3.7,-.6,1.3,2.4);
+  // шкафы
+  for(let i=0;i<3;i++){
+    box(2.9,0,-2.6+i*1.1,.8,2.1,.9,[.24,.27,.3]);
+    for(let j=0;j<5;j++)box(2.88,.4+j*.32,-2.4+i*1.1,.02,.06,.1,j%2?[.2,1,.3]:[1,.6,.1],true);
+  }
+  solid(2.9,-2.6,.85,3.1);
+  // тарелки
+  for(const [x,z] of DISHES){
+    box(x-1.5,0,z-1.5,3,.5,3,[.35,.36,.4]);box(x-.35,.5,z-.35,.7,5,.7,[.55,.57,.62]);solid(x-1.5,z-1.5,3,3);
+    const N=12,R=4.2,p=(i,r)=>{const a=i/N*Math.PI*2,h=r*r*.11,y=Math.sin(a)*r;
+      return [x+Math.cos(a)*r, 6+y*.8+h*.6, z+h*.8-y*.6]};
+    for(let i=0;i<N;i++){
+      const c=i%2?[.72,.74,.78]:[.62,.65,.7];
+      tri([x,6,z],p(i,R/2),p(i+1,R/2),c);quad(p(i,R/2),p(i,R),p(i+1,R),p(i+1,R/2),c);
+    }
+    box(x-.15,7.5,z+1.9,.3,.3,.3,[.4,.4,.45]);
+    box(x+.9,.5,z+1,.5,1,.3,[.5,.4,.15]); // щиток
+  }
+  // деревья
+  for(let i=0;i<260;i++){
+    const a=rnd()*Math.PI*2,r=30+rnd()*28,x=Math.cos(a)*r,z=Math.sin(a)*r;
+    if(DISHES.some(d=>Math.hypot(x-d[0],z-d[1])<8))continue;
+    const h=4+rnd()*4,s=1+rnd();
+    box(x-.15,0,z-.15,.3,1.2,.3,[.22,.14,.1]);solid(x-.3,z-.3,.6,.6);
+    for(let k=0;k<3;k++){
+      const y=1+k*h*.22,w=s*(1-k*.22),top=[x,y+h*.42,z],c=[.1,.24+k*.03,.19];
+      const q=[[x-w,y,z-w],[x+w,y,z-w],[x+w,y,z+w],[x-w,y,z+w]];
+      for(let j=0;j<4;j++)tri(q[(j+1)%4],q[j],top,c);
+    }
+  }
+});
+const stars=mesh(({box})=>{
+  for(let i=0;i<220;i++){
+    const a=rnd()*6.283,e=.1+rnd()*1.3,r=120;
+    const b=.35+rnd()*.6;
+    box(Math.cos(a)*Math.cos(e)*r,Math.sin(e)*r,Math.sin(a)*Math.cos(e)*r,.3,.3,.3,[b,b,b],true);
+  }
+});
+const beacon=mesh(({box})=>box(-.2,0,-.2,.4,.4,.4,[1,.12,.08],true));
+const figure=mesh(({box})=>{
+  const c=[.012,.012,.018];
+  box(-.25,0,-.1,.15,1.2,.2,c,true);box(.1,0,-.1,.15,1.2,.2,c,true);
+  box(-.3,1.2,-.15,.6,.9,.3,c,true);box(-.45,.8,-.08,.12,1.25,.16,c,true);box(.33,.8,-.08,.12,1.25,.16,c,true);
+  box(-.2,2.15,-.18,.4,.45,.36,c,true);
+  box(-.11,2.38,.19,.06,.04,.01,[.9,.9,.8],true);box(.06,2.38,.19,.06,.04,.01,[.9,.9,.8],true);
+});
+const ufo=mesh(({box})=>{for(const [x,y] of [[-2,0],[2,0],[0,1.4]])box(x,y,0,.7,.7,.7,[.7,.9,1],true)});
+
+function draw(m,x=0,y=0,z=0){
+  gl.bindBuffer(gl.ARRAY_BUFFER,m.buf);
+  [3,3,3,1].forEach((s,i)=>{gl.enableVertexAttribArray(A[i]);gl.vertexAttribPointer(A[i],s,gl.FLOAT,false,40,[0,12,24,36][i])});
+  gl.uniform3f(U.uOff,x,y,z);gl.drawArrays(gl.TRIANGLES,0,m.n);
+}
+
+// ---------- звук (всё синтезируется) ----------
+let ac,staticGain,toneGain,tone;
+function initAudio(){
+  if(ac)return;
+  const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+  ac=new C();
+  const b=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate),d=b.getChannelData(0);
+  let l=0;for(let i=0;i<d.length;i++){l=(l+(Math.random()*2-1)*.05)/1.02;d[i]=l*3}
+  const loop=(freq,vol)=>{const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+    s.buffer=b;s.loop=true;f.type='lowpass';f.frequency.value=freq;g.gain.value=vol;
+    s.connect(f);f.connect(g);g.connect(ac.destination);s.start();return g};
+  loop(400,.25);                       // ветер
+  staticGain=loop(5000,0);
+  tone=ac.createOscillator();toneGain=ac.createGain();toneGain.gain.value=0;
+  tone.connect(toneGain);toneGain.connect(ac.destination);tone.start();
+}
+function beep(freq,dur,vol=.15,type='square'){
+  if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur);
+}
+const knock=()=>[0,350,700].forEach(t=>setTimeout(()=>beep(70,.18,.5,'sine'),t));
+
+// ---------- игра ----------
+const TEXTS=[
+  'Ровный пульс. Похоже на пульсар. Ничего необычного.',
+  'Треск и обрывки чьего-то метеопрогноза.',
+  'Три коротких тона. Пауза. Три коротких тона.',
+  'Спутник, которого нет в каталоге.',
+  'Голос диктует числа. Последнее число — номер вашей смены.',
+  'Запись шагов по снегу. Длительность: 40 секунд.',
+  'Сигнал идёт не из космоса. Источник: 200 метров.',
+  'Ваш голос: «Не открывай, если постучат».'
+];
+let day=1;try{day=+localStorage.getItem('ts_day')||1}catch(e){}
+const P={x:0,z:1,yaw:0,pitch:0};
+let got=0,broken=-1,target,progress=0,recording=false,fix=0,holding=false,running=false;
+let fig=null,figT=25,ufoT=0,knockT=60,msgT=0,lamp=1,time=0,steps=0;
+
+function say(t,s=5){$('msg').textContent=t;msgT=s}
+function newSignal(){target={f:8+Math.random()*84,p:8+Math.random()*84};progress=0;recording=false}
+function quality(){
+  const df=Math.abs($('f').value-target.f),dp=Math.abs($('p').value-target.p);
+  return Math.max(0,1-df/30)*Math.max(0,1-dp/30);
+}
+function openTerm(){
+  if(broken>=0){say('Нет связи с антенной '+(broken+1)+'. Ищите красный огонь.');beep(120,.4);return}
+  if(got>=3){say('Норма выполнена. Пора спать.');return}
+  $('term').style.display='flex';$('tinfo').textContent='Сигнал '+(got+1)+' из 3';
+}
+function closeTerm(){$('term').style.display='none';recording=false;progress=0}
+$('close').onclick=closeTerm;
+$('dl').onclick=()=>{recording=true;beep(600,.1)};
+function received(){
+  const i=Math.min(TEXTS.length-1,Math.floor(Math.random()*4)+(day>1&&got===2?Math.min(day,4):0));
+  got++;closeTerm();beep(880,.15);say(TEXTS[i],8);newSignal();
+  if(got===2||(day>2&&got===1)){broken=Math.floor(Math.random()*3);fix=0;setTimeout(()=>{beep(200,.6);say('АВАРИЯ: антенна '+(broken+1)+' не отвечает.')},8000)}
+}
+function sleep(){
+  day++;got=0;broken=-1;fig=null;closeTerm();newSignal();
+  try{localStorage.setItem('ts_day',day)}catch(e){}
+  P.x=-1.9;P.z=.5;say('Смена '+day+'. За окном всё так же ночь.',6);
+}
+// что сейчас можно сделать
+function near(x,z,r){return Math.hypot(P.x-x,P.z-z)<r}
+function action(){
+  if(broken>=0&&near(DISHES[broken][0]+1.1,DISHES[broken][1]+1.6,2.5))return 'fix';
+  if(near(0,-1.6,1.3))return 'term';
+  if(near(-2.2,.5,1.2)&&got>=3)return 'sleep';
+  return null;
+}
+function press(){
+  initAudio();holding=true;
+  const a=action();
+  if(a==='term')openTerm();else if(a==='sleep')sleep();
+}
+
+// ---------- управление ----------
+let moveId=null,lookId=null,mo=[0,0],mv=[0,0],lp=[0,0];
+function look(dx,dy){P.yaw-=dx*.006;P.pitch=Math.max(-1.2,Math.min(1.2,P.pitch-dy*.006))}
+cv.addEventListener('pointerdown',e=>{
+  initAudio();
+  if(e.pointerType==='mouse'){if(cv.requestPointerLock)cv.requestPointerLock();return}
+  if(e.clientX<innerWidth/2&&moveId===null){
+    moveId=e.pointerId;mo=[e.clientX,e.clientY];
+    const s=$('stick').style;s.display='block';s.left=mo[0]+'px';s.top=mo[1]+'px';
+  }else if(lookId===null){lookId=e.pointerId;lp=[e.clientX,e.clientY]}
+});
+addEventListener('pointermove',e=>{
+  if(document.pointerLockElement){look(e.movementX*.4,e.movementY*.4);return}
+  if(e.pointerId===moveId){
+    let x=(e.clientX-mo[0])/50,y=(e.clientY-mo[1])/50;const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}
+    mv=[x,y];$('knob').style.transform=`translate(${x*35}px,${y*35}px)`;
+  }else if(e.pointerId===lookId){look(e.clientX-lp[0],e.clientY-lp[1]);lp=[e.clientX,e.clientY]}
+});
+function up(e){
+  if(e.pointerId===moveId){moveId=null;mv=[0,0];$('stick').style.display='none';$('knob').style.transform=''}
+  if(e.pointerId===lookId)lookId=null;
+}
+addEventListener('pointerup',up);addEventListener('pointercancel',up);
+$('act').addEventListener('pointerdown',e=>{e.preventDefault();press()});
+['pointerup','pointercancel','pointerleave'].forEach(n=>$('act').addEventListener(n,()=>holding=false));
+addEventListener('contextmenu',e=>e.preventDefault());
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat&&running)press()});
+addEventListener('keyup',e=>{keys[e.code]=false;if(e.code==='KeyE')holding=false});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false;holding=false});
+$('go').onclick=()=>{initAudio();$('start').style.display='none';running=true;say('Смена '+day+'. Терминал ждёт.')};
+
+function blocked(x,z){
+  const r=.3;
+  return Math.abs(x)>55||Math.abs(z)>55||solids.some(s=>x>s[0]-r&&x<s[2]+r&&z>s[1]-r&&z<s[3]+r);
+}
+
+function update(dt){
+  time+=dt;
+  if(msgT>0&&(msgT-=dt)<=0)$('msg').textContent='';
+  const termOpen=$('term').style.display==='flex';
+  if(!termOpen){
+    const fx=mv[0]+(keys.KeyD?1:0)-(keys.KeyA?1:0), fz=mv[1]+(keys.KeyS?1:0)-(keys.KeyW?1:0);
+    const l=Math.max(1,Math.hypot(fx,fz)),sp=4.2*dt/l,c=Math.cos(P.yaw),s=Math.sin(P.yaw);
+    const dx=(c*fx+s*fz)*sp,dz=(-s*fx+c*fz)*sp;
+    if(!blocked(P.x+dx,P.z))P.x+=dx;
+    if(!blocked(P.x,P.z+dz))P.z+=dz;
+    steps+=Math.hypot(dx,dz);
+    if(steps>1.6){steps=0;beep(60+Math.random()*30,.07,.12,'triangle')}
+  }
+  // терминал
+  const q=termOpen?quality():0;
+  if(termOpen){
+    $('q').style.width=q*100+'%';$('dl').disabled=q<.7||recording;
+    if(recording){if(q<.7){recording=false;progress=0}else if((progress+=dt/5)>=1)received()}
+    $('prog').style.width=Math.min(1,progress)*100+'%';
+  }
+  if(ac){
+    staticGain.gain.value=termOpen?.25*(1-q):0;
+    toneGain.gain.value=termOpen?q*.08*(.6+.4*Math.sin(time*9)):0;
+    tone.frequency.value=200+q*400;
+  }
+  // ремонт
+  const a=running&&!termOpen?action():null;
+  if(a==='fix'&&holding){
+    fix+=dt/4;if(Math.random()<dt*8)beep(300+Math.random()*900,.04,.08);
+    if(fix>=1){broken=-1;holding=false;say('Антенна снова в сети.');beep(880,.2)}
+  }
+  const b=$('act');b.style.display=a?'block':'none';
+  b.textContent=a==='fix'?'Чинить (держать) '+Math.floor(fix*100)+'%':a==='term'?'Терминал':a==='sleep'?'Лечь спать':'';
+  // странности
+  figT-=dt;
+  if(!fig&&figT<=0){
+    const an=Math.random()*6.283;fig={x:P.x+Math.cos(an)*22,z:P.z+Math.sin(an)*22,seen:0};
+    if(blocked(fig.x,fig.z)||(Math.abs(fig.x)<7&&Math.abs(fig.z)<6)){fig=null;figT=2}
+  }
+  if(fig){
+    const dx=fig.x-P.x,dz=fig.z-P.z,d=Math.hypot(dx,dz);
+    const seen=(-Math.sin(P.yaw)*dx-Math.cos(P.yaw)*dz)/d>.9;
+    if(seen)fig.seen+=dt;
+    if(d<11||fig.seen>1.8){fig=null;figT=Math.max(15,60-day*8)+Math.random()*20;lamp=0;beep(45,1.2,.35,'sawtooth')}
+  }
+  if(day>1&&(knockT-=dt)<=0){
+    knockT=50+Math.random()*50;
+    if(near(0,0,4)){knock();say('…стук в стену.',3)}else ufoT=6;
+  }
+  ufoT-=dt;
+  lamp+=(1-lamp)*Math.min(1,dt*.7);
+  $('hud').textContent=`Смена ${day} · Сигналы ${got}/3`+(broken>=0?` · АВАРИЯ: антенна ${broken+1}`:got>=3?' · идите спать':'');
+}
+
+function render(){
+  const h=300,w=Math.max(1,Math.round(h*innerWidth/innerHeight));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  gl.viewport(0,0,w,h);gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(.025,.035,.06,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniform3f(U.uCam,P.x,1.7,P.z);gl.uniform1f(U.uYaw,P.yaw);gl.uniform1f(U.uPitch,P.pitch);
+  gl.uniform1f(U.uAsp,w/h);gl.uniform1f(U.uLamp,lamp*(Math.random()<.004*day?.3:1));
+  draw(stars,P.x,0,P.z);draw(world);
+  if(broken>=0&&Math.sin(time*6)>0)draw(beacon,DISHES[broken][0],9,DISHES[broken][1]+2);
+  if(fig){
+    draw(figure,fig.x,0,fig.z);
+  }
+  if(ufoT>0)draw(ufo,-30+(6-ufoT)*10,34,-60);
+}
+
+newSignal();
+let last=performance.now();
+function frame(t){
+  const dt=Math.min(.05,(t-last)/1000);last=t;
+  if(running)update(dt);
+  render();requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
