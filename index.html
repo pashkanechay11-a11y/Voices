@@ -15,7 +15,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;image-renderi
 button{font:inherit;color:#9fe8a8;background:#0b1a0fdd;border:1px solid #9fe8a8;border-radius:6px;padding:12px 18px}
 button:disabled{opacity:.35}
 #act{position:fixed;right:18px;bottom:calc(40px + env(safe-area-inset-bottom));display:none;min-width:120px}
-.panel{position:fixed;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:12px;background:#020805f2;text-align:center;overflow:auto;justify-content:safe center}
+.panel{z-index:5;position:fixed;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:12px;background:#020805f2;text-align:center;overflow:auto;justify-content:safe center}
 @media(max-height:500px){.panel{gap:6px}.panel h1{margin:0}.panel p{margin:2px}.panel input{height:26px}.panel button{padding:7px 16px}}
 .panel input{width:min(90%,420px);height:36px;accent-color:#9fe8a8}
 .bar{width:min(90%,420px);height:12px;border:1px solid #9fe8a8}
@@ -23,6 +23,13 @@ button:disabled{opacity:.35}
 #start{display:flex}
 #mapbtn{position:fixed;right:12px;top:calc(8px + env(safe-area-inset-top));padding:8px 14px}
 #mc{position:static;width:min(78vh,92vw);height:min(78vh,92vw);border:2px solid #9fe8a8}
+#jbtn{position:fixed;right:96px;top:calc(8px + env(safe-area-inset-top));padding:8px 14px}
+#hud{right:200px!important;white-space:pre-line}
+#moves{position:fixed;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
+#moves button{padding:14px 10px;min-width:72px}
+#moves button.on{background:#9fe8a8;color:#04140a}
+#act{bottom:calc(74px + env(safe-area-inset-bottom))!important}
+.text{max-width:560px;white-space:pre-line;text-align:left;line-height:1.45}
 </style>
 </head>
 <body>
@@ -30,8 +37,10 @@ button:disabled{opacity:.35}
 <div id="hud"></div><div id="msg"></div><div id="cross"></div>
 <div id="stick"><div id="knob"></div></div>
 <button id="act"></button>
-<button id="mapbtn">Карта</button>
-<div class="panel" id="map"><canvas id="mc" width="120" height="120"></canvas><button id="mclose">Закрыть</button></div>
+<button id="mapbtn">Карта</button><button id="jbtn">Журнал</button>
+<div id="moves"><button id="bRun">Бег</button><button id="bDuck">Присесть</button><button id="bJump">Прыжок</button></div>
+<div class="panel" id="story"><h2 id="stitle"></h2><div class="text" id="stext"></div><div id="sbtns"></div></div>
+<div class="panel" id="map"><canvas id="mc" width="360" height="360"></canvas><button id="mclose">Закрыть</button></div>
 
 <div class="panel" id="term">
   <div>ТЕРМИНАЛ ПРИЁМА</div>
@@ -46,8 +55,8 @@ button:disabled{opacity:.35}
 
 <div class="panel" id="start">
   <h1>ТИХИЙ СЕКТОР</h1>
-  <p>Вы дежурный на дальней станции.<br>Запишите 3 сигнала и ложитесь спать.</p>
-  <p>Слева — идти, справа — осматриваться.<br>На компьютере: WASD, мышь, E.</p>
+  <p>Семь ночных смен на дальней станции.<br>Ваш предшественник не вернулся с обхода.</p>
+  <p>Слева — идти, справа — осматриваться.<br>ПК: WASD, Shift, пробел, C, E, M, J.</p>
   <button id="go">Начать смену</button>
 </div>
 
@@ -69,7 +78,7 @@ void main(){
   float cp=cos(uPitch),sp=sin(uPitch);
   v=vec3(v.x,cp*v.y+sp*v.z,-sp*v.y+cp*v.z);
   vC=aC; vN=aN; vW=w; vE=aE; vZ=-v.z;
-  float n=.1,f=300.,k=1.35;
+  float n=.2,f=900.,k=1.35;
   gl_Position=vec4(v.x*k/uAsp,v.y*k,-v.z*(f+n)/(f-n)-2.*f*n/(f-n),-v.z);
 }`;
 const FS=`
@@ -79,12 +88,12 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec3 vC,vN,vW; varying float vE,vZ;
-uniform vec3 uCam,uSky; uniform float uLamp,uDay;
+uniform vec3 uCam,uSky; uniform float uLamp,uDay,uFog;
 float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 void main(){
   if(vE>.5){gl_FragColor=vec4(vC,1.);return;}
   float dist=length(vW-uCam);
-  float tex=hash(floor(vW*8.+.5))*.35+hash(floor(vW*2.+.25))*.4+hash(floor(vW*.5+.125))*.25;
+  float tex=hash(mod(floor(vW*8.+.5),97.))*.35+hash(mod(floor(vW*2.+.25),97.))*.4+hash(mod(floor(vW*.5+.125),97.))*.25;
   vec3 base=vC*(.6+.8*tex);
   vec3 n=normalize(vN);
   float sun=abs(dot(n,normalize(vec3(.45,.75,.3))));
@@ -95,7 +104,7 @@ void main(){
     vec3 l=vec3(0.,2.7,0.)-vW;
     light=vec3(.22)+vec3(1.15,.92,.65)*uLamp*max(1.-length(l)/8.,0.)*(.6+.6*abs(dot(n,normalize(l))));
   }
-  float fog=clamp((dist-14.)/95.,0.,1.);
+  float fog=clamp((dist-20.)/140.,0.,uFog);
   gl_FragColor=vec4(floor(mix(base*light,uSky,fog)*32.+.5)/32.,1.);
 }`;
 function shader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
@@ -103,140 +112,174 @@ function shader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.comp
 const prog=gl.createProgram();
 gl.attachShader(prog,shader(gl.VERTEX_SHADER,VS));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,FS));
 gl.linkProgram(prog);gl.useProgram(prog);
-const U={};['uCam','uOff','uYaw','uPitch','uAsp','uLamp','uDay','uSky'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+const U={};['uCam','uOff','uYaw','uPitch','uAsp','uLamp','uDay','uSky','uFog'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
 const A=['aP','aN','aC','aE'].map(n=>gl.getAttribLocation(prog,n));
 
 // ---------- геометрия ----------
-function mesh(build){
-  const d=[];
-  function tri(a,b,c,col,e){
-    const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
-    const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
-    const l=Math.hypot(...n)||1;
-    for(const p of [a,b,c])d.push(...p,n[0]/l,n[1]/l,n[2]/l,...col,e?1:0);
-  }
-  const quad=(a,b,c,e,col,em)=>{tri(a,b,c,col,em);tri(a,c,e,col,em)};
-  function box(x,y,z,w,h,t,col,em){
-    const X=x+w,Y=y+h,Z=z+t;
-    quad([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z],col,em);quad([X,y,z],[x,y,z],[x,Y,z],[X,Y,z],col,em);
-    quad([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z],col,em);quad([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z],col,em);
-    quad([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z],col,em);quad([x,y,z],[X,y,z],[X,y,Z],[x,y,Z],col,em);
-  }
-  build({tri,quad,box});
+const HW=180, CH=40;           // половина стороны мира и размер участка
+let sink=null;
+function upload(d){
   const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.STATIC_DRAW);
   return {buf,n:d.length/10};
 }
+function tri(a,b,c,col,e){
+  const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+  const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  const l=Math.hypot(...n)||1,d=sink(a);
+  for(const p of [a,b,c])d.push(p[0],p[1],p[2],n[0]/l,n[1]/l,n[2]/l,col[0],col[1],col[2],e?1:0);
+}
+const quad=(a,b,c,e,col,em)=>{tri(a,b,c,col,em);tri(a,c,e,col,em)};
+function box(x,y,z,w,h,t,col,em){
+  const X=x+w,Y=y+h,Z=z+t;
+  quad([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z],col,em);quad([X,y,z],[x,y,z],[x,Y,z],[X,Y,z],col,em);
+  quad([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z],col,em);quad([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z],col,em);
+  quad([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z],col,em);quad([x,y,z],[X,y,z],[X,y,Z],[x,y,Z],col,em);
+}
+function mesh(build){const d=[];sink=()=>d;build({tri,quad,box});return upload(d)}
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
-const solids=[];               // [x1,z1,x2,z2]
-const solid=(x,z,w,t)=>solids.push([x,z,x+w,z+t]);
-const DISHES=[[-20,-18],[19,-22],[2,-36]];
-
-const LAKE=[24,28,9], MAST=[38,12], HOUSE=[-38,18], CAR=[-4,30];
-const ROADS=[[0,3,0,52],[0,18,-34,18],[0,14,36,12],[0,-3,2,-32],[0,-5,-19,-15],[0,-5,18,-19]];
+const grid=new Map();          // столкновения по клеткам 10×10
+function solid(x,z,w,t){
+  const s=[x,z,x+w,z+t];
+  for(let i=Math.floor((x-1)/10);i<=Math.floor((x+w+1)/10);i++)for(let j=Math.floor((z-1)/10);j<=Math.floor((z+t+1)/10);j++){
+    const k=i+','+j;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(s);
+  }
+}
+const DISHES=[[-125,-115],[130,-105],[10,-158]];
+const LAKE=[70,95,24], MAST=[135,135], HOUSE=[-115,115], CAR=[-6,72], EAST=[145,15], WEST=[-148,5];
+const ROADS=[[0,3,0,160],[0,70,-112,112],[0,25,68,68],[0,8,142,15],[0,8,-145,5],
+  [0,-3,8,-152],[0,-5,-122,-108],[0,-5,127,-100],[142,18,135,132]];
 function nearRoad(x,z,d){return ROADS.some(([a,b,c,e])=>{
   const u=c-a,v=e-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v)));
   return Math.hypot(x-a-u*t,z-b-v*t)<d})}
-const busy=(x,z)=>Math.hypot(x-LAKE[0],z-LAKE[1])<LAKE[2]+2||nearRoad(x,z,2.5)||
-  [MAST,HOUSE,CAR].some(p=>Math.hypot(x-p[0],z-p[1])<7);
+const PLACES=[[0,0],...DISHES,MAST,HOUSE,CAR,EAST,WEST];
+const busy=(x,z)=>Math.hypot(x-LAKE[0],z-LAKE[1])<LAKE[2]+3||nearRoad(x,z,3)||PLACES.some(p=>Math.hypot(x-p[0],z-p[1])<11);
 const TREES=[];
-const world=mesh(({tri,quad,box})=>{
-  for(let x=-60;x<60;x+=4)for(let z=-60;z<60;z+=4){
-    const k=.8+rnd()*.35;
-    quad([x,0,z+4],[x+4,0,z+4],[x+4,0,z],[x,0,z],[.27*k,.34*k,.17*k]);
+
+const chunks=new Map();
+const chunkSink=p=>{const i=Math.floor(p[0]/CH),j=Math.floor(p[2]/CH),k=i+','+j;
+  if(!chunks.has(k))chunks.set(k,{x:(i+.5)*CH,z:(j+.5)*CH,d:[]});return chunks.get(k).d};
+sink=chunkSink;
+for(let x=-HW-20;x<HW+20;x+=4)for(let z=-HW-20;z<HW+20;z+=4){
+  const k=.8+rnd()*.35;
+  quad([x,0,z+4],[x+4,0,z+4],[x+4,0,z],[x,0,z],[.27*k,.34*k,.17*k]);
+}
+for(let i=0;i<16000;i++){
+  const x=rnd()*HW*2-HW,z=rnd()*HW*2-HW;
+  if((Math.abs(x)<5&&Math.abs(z)<4)||Math.hypot(x-LAKE[0],z-LAKE[1])<LAKE[2]||nearRoad(x,z,1.4))continue;
+  const h=.2+rnd()*.35,k=.8+rnd()*.5,c=[.3*k,.4*k,.17*k];
+  tri([x-.1,0,z],[x+.1,0,z],[x+(rnd()-.5)*.2,h,z],c);
+  tri([x,0,z-.1],[x,0,z+.1],[x,h*.8,z+(rnd()-.5)*.2],c);
+}
+// дороги (короткими отрезками, чтобы отсекаться по участкам)
+ROADS.forEach(([a,b,c,e],i)=>{
+  const l=Math.hypot(c-a,e-b),px=-(e-b)/l*1.6,pz=(c-a)/l*1.6,y=.02+i*.002,n=Math.ceil(l/8);
+  for(let j=0;j<n;j++){
+    const x=a+(c-a)*j/n,z=b+(e-b)*j/n,X=a+(c-a)*(j+1)/n,Z=b+(e-b)*(j+1)/n;
+    quad([x+px,y,z+pz],[X+px,y,Z+pz],[X-px,y,Z-pz],[x-px,y,z-pz],[.36,.28,.18]);
   }
-  for(let i=0;i<3500;i++){
-    const x=rnd()*80-40,z=rnd()*80-40;
-    if((Math.abs(x)<5&&Math.abs(z)<4)||Math.hypot(x-LAKE[0],z-LAKE[1])<LAKE[2]||nearRoad(x,z,1.2))continue;
-    const h=.15+rnd()*.3,k=.8+rnd()*.5,c=[.3*k,.4*k,.17*k];
-    tri([x-.08,0,z],[x+.08,0,z],[x+(rnd()-.5)*.2,h,z],c);
-    tri([x,0,z-.08],[x,0,z+.08],[x,h*.8,z+(rnd()-.5)*.2],c);
+});
+// озеро
+{const [lx,lz,lr]=LAKE;
+for(let i=0;i<24;i++){
+  const p=(j,R,y)=>[lx+Math.cos(j/24*6.283)*R,y,lz+Math.sin(j/24*6.283)*R];
+  tri([lx,.05,lz],p(i,lr,.05),p(i+1,lr,.05),[.12,.25,.38]);
+  quad(p(i,lr,.04),p(i,lr+1.8,.03),p(i+1,lr+1.8,.03),p(i+1,lr,.04),[.45,.4,.27]);
+}
+solid(lx-lr*.72,lz-lr*.72,lr*1.44,lr*1.44);solid(lx-lr,lz-lr*.4,lr*2,lr*.8);solid(lx-lr*.4,lz-lr,lr*.8,lr*2);}
+// заброшенный дом
+{const [hx,hz]=HOUSE,wood=[.34,.24,.15];
+const H=(x,z,w,t,h=2.6)=>{box(hx+x,0,hz+z,w,h,t,wood);solid(hx+x,hz+z,w,t)};
+H(-3,-3,6,.25);H(-3,-3,.25,6);H(-3,2.75,6,.25,1.1);H(2.75,-3,.25,2.2);H(2.75,.8,.25,2.2,1.6);
+for(let i=0;i<5;i++)box(hx-3.3+i*1.1,2.6+i*.12,hz-3.3,1,.15,3.6-i*.4,[.2,.14,.12]);
+box(hx-2,0,hz-2,1.6,.8,1,[.25,.18,.1]);solid(hx-2,hz-2,1.6,1);}
+// брошенный грузовик
+{const [cx,cz]=CAR;
+box(cx-1.2,.5,cz-2,2.4,.9,4,[.28,.36,.24]);box(cx-1.1,1.4,cz-2,2.2,1.1,1.5,[.24,.3,.2]);
+box(cx-1,1.8,cz-2.02,2,.55,.02,[.08,.1,.13]);
+for(const a of [-1.35,1])for(const b of [-1.6,.9])box(cx+a,0,cz+b,.35,.8,.8,[.06,.06,.06]);
+solid(cx-1.35,cz-2,2.7,4);}
+// дальние станции
+for(const [x,z] of [EAST,WEST]){
+  box(x-3,0,z-6,6,3,4,[.45,.43,.36]);box(x-3.3,3,z-6.3,6.6,.3,4.6,[.2,.2,.23]);solid(x-3,z-6,6,4);
+  box(x-.6,0,z-2.02,1.2,2.2,.05,[.18,.14,.1]);
+  for(const a of [-2.3,1.3])box(x+a,1.3,z-2.01,1,.8,.03,[.95,.75,.35],true);
+  box(x+4,0,z-3,.8,1.4,.8,[.7,.15,.1]);solid(x+4,z-3,.8,.8); // колонка топлива
+}
+box(5,0,-1.5,.8,1.4,.8,[.7,.15,.1]);solid(5,-1.5,.8,.8);
+// бункер
+{const wall=[.42,.45,.4];
+const W=(x,z,w,t)=>{box(x,0,z,w,3,t,wall);solid(x,z,w,t)};
+W(-4,-3,8,.25);W(-4,-3,.25,6);W(3.75,-3,.25,6);W(-4,2.75,3.2,.25);W(.8,2.75,3.2,.25);
+box(-.8,2.3,2.75,1.6,.7,.25,wall);
+box(-4.2,3,-3.2,8.4,.25,6.4,[.22,.24,.26]);
+box(-4,.04,-3,8,.02,6,[.3,.22,.15]);
+box(-.3,2.85,-.3,.6,.1,.6,[1,.85,.55],true);
+box(-1.4,0,-2.7,2.8,.85,.8,[.3,.2,.12]);solid(-1.4,-2.7,2.8,.8);
+box(-.6,.85,-2.6,1.2,.8,.3,[.2,.2,.22]);
+box(-.5,.95,-2.29,1,.6,.01,[.15,.75,.3],true);
+box(-.4,.86,-2.15,.8,.05,.25,[.15,.15,.17]);
+box(-3.7,0,-.6,1.3,.45,2.4,[.25,.3,.45]);box(-3.6,.45,-.5,1.1,.15,.5,[.8,.8,.75]);solid(-3.7,-.6,1.3,2.4);
+for(let i=0;i<3;i++){
+  box(2.9,0,-2.6+i*1.1,.8,2.1,.9,[.24,.27,.3]);
+  for(let j=0;j<5;j++)box(2.88,.4+j*.32,-2.4+i*1.1,.02,.06,.1,j%2?[.2,1,.3]:[1,.6,.1],true);
+}
+solid(2.9,-2.6,.85,3.1);}
+// лес
+for(let i=0;i<3800;i++){
+  const x=rnd()*(HW*2+30)-HW-15,z=rnd()*(HW*2+30)-HW-15;
+  if(busy(x,z))continue;
+  TREES.push([x,z]);
+  const h=4+rnd()*5,s=1+rnd();
+  box(x-.15,0,z-.15,.3,1.2,.3,[.22,.14,.1]);solid(x-.3,z-.3,.6,.6);
+  for(let k=0;k<3;k++){
+    const y=1+k*h*.22,w=s*(1-k*.22),top=[x,y+h*.42,z],c=[.1,.24+k*.03,.19];
+    const q=j=>[x+Math.cos(j/7*6.283)*w*1.3,y,z+Math.sin(j/7*6.283)*w*1.3];
+    for(let j=0;j<7;j++)tri(q(j+1),q(j),top,c);
   }
-  // дороги
-  ROADS.forEach(([a,b,c,e],i)=>{
-    const l=Math.hypot(c-a,e-b),px=-(e-b)/l,pz=(c-a)/l,y=.02+i*.002;
-    quad([a+px,y,b+pz],[c+px,y,e+pz],[c-px,y,e-pz],[a-px,y,b-pz],[.36,.28,.18]);
-  });
-  // озеро
-  const [lx,lz,lr]=LAKE;
-  for(let i=0;i<16;i++){
-    const p=(j,R,y)=>[lx+Math.cos(j/16*6.283)*R,y,lz+Math.sin(j/16*6.283)*R];
-    tri([lx,.05,lz],p(i,lr,.05),p(i+1,lr,.05),[.12,.25,.38]);
-    quad(p(i,lr,.04),p(i,lr+1.2,.03),p(i+1,lr+1.2,.03),p(i+1,lr,.04),[.45,.4,.27]);
+}
+const CHUNKS=[...chunks.values()].map(c=>({x:c.x,z:c.z,...upload(c.d)}));
+chunks.clear();
+// ориентиры, видимые издалека
+const far=mesh(()=>{
+  for(const [x,z] of DISHES){
+    box(x-2,0,z-2,4,.6,4,[.35,.36,.4]);box(x-.5,.6,z-.5,1,8,1,[.55,.57,.62]);solid(x-2,z-2,4,4);
+    const N=14,R=7,p=(i,r)=>{const a=i/N*Math.PI*2,h=r*r*.07,y=Math.sin(a)*r;
+      return [x+Math.cos(a)*r, 9.6+y*.8+h*.6, z+h*.8-y*.6]};
+    for(let i=0;i<N;i++){
+      const c=i%2?[.72,.74,.78]:[.62,.65,.7];
+      tri([x,9.6,z],p(i,R/2),p(i+1,R/2),c);quad(p(i,R/2),p(i,R),p(i+1,R),p(i+1,R/2),c);
+    }
+    box(x+1.2,.6,z+1.4,.6,1.1,.4,[.6,.45,.12]); // щиток
   }
-  solid(lx-lr*.75,lz-lr*.75,lr*1.5,lr*1.5);solid(lx-lr,lz-lr*.4,lr*2,lr*.8);solid(lx-lr*.4,lz-lr,lr*.8,lr*2);
-  // радиомачта
   const [mx,mz]=MAST;
-  for(const a of [-1,1])for(const b of [-1,1])box(mx+a-.12,0,mz+b-.12,.24,9,.24,[.6,.22,.16]);
-  for(let y=1.5;y<=9;y+=1.5)box(mx-1.1,y,mz-1.1,2.2,.12,2.2,[.55,.55,.55]);
-  box(mx-.15,9,mz-.15,.3,7,.3,[.65,.65,.68]);solid(mx-1.2,mz-1.2,2.4,2.4);
-  // заброшенный дом
-  const [hx,hz]=HOUSE,wood=[.34,.24,.15];
-  const H=(x,z,w,t,h=2.6)=>{box(hx+x,0,hz+z,w,h,t,wood);solid(hx+x,hz+z,w,t)};
-  H(-3,-3,6,.25);H(-3,-3,.25,6);H(-3,2.75,6,.25,1.1);H(2.75,-3,.25,2.2);H(2.75,.8,.25,2.2,1.6);
-  for(let i=0;i<5;i++)box(hx-3.3+i*1.1,2.6+i*.12,hz-3.3,1,.15,3.6-i*.4,[.2,.14,.12]);
-  box(hx-2,0,hz-2,1.6,.8,1,[.25,.18,.1]);solid(hx-2,hz-2,1.6,1);
-  // брошенный грузовик
-  const [cx,cz]=CAR;
-  box(cx-1.2,.5,cz-2,2.4,.9,4,[.28,.36,.24]);box(cx-1.1,1.4,cz-2,2.2,1.1,1.5,[.24,.3,.2]);
-  box(cx-1,1.8,cz-2.02,2,.55,.02,[.08,.1,.13]);
-  for(const a of [-1.35,1])for(const b of [-1.6,.9])box(cx+a,0,cz+b,.35,.8,.8,[.06,.06,.06]);
-  solid(cx-1.35,cz-2,2.7,4);
-  // холмы на горизонте
-  for(let i=0;i<28;i++){
-    const a=i/28*6.283,x=Math.cos(a)*95,z=Math.sin(a)*95,h=10+rnd()*16,R=22+rnd()*10;
+  for(const a of [-1,1])for(const b of [-1,1])box(mx+a-.12,0,mz+b-.12,.24,14,.24,[.6,.22,.16]);
+  for(let y=2;y<=14;y+=2)box(mx-1.1,y,mz-1.1,2.2,.14,2.2,[.55,.55,.55]);
+  box(mx-.2,14,mz-.2,.4,10,.4,[.65,.65,.68]);solid(mx-1.2,mz-1.2,2.4,2.4);
+  for(let i=0;i<40;i++){
+    const a=i/40*6.283,x=Math.cos(a)*285,z=Math.sin(a)*285,h=22+rnd()*30,R=48+rnd()*20;
     for(let j=0;j<10;j++){
       const p=q=>[x+Math.cos(q/10*6.283)*R,-.1,z+Math.sin(q/10*6.283)*R];
       tri(p(j+1),p(j),[x,h,z],[.17,.24,.16]);
     }
   }
-  // бункер
-  const wall=[.42,.45,.4];
-  const W=(x,z,w,t)=>{box(x,0,z,w,3,t,wall);solid(x,z,w,t)};
-  W(-4,-3,8,.25);W(-4,-3,.25,6);W(3.75,-3,.25,6);W(-4,2.75,3.2,.25);W(.8,2.75,3.2,.25);
-  box(-.8,2.3,2.75,1.6,.7,.25,wall);
-  box(-4.2,3,-3.2,8.4,.25,6.4,[.22,.24,.26]);
-  box(-4,.01,-3,8,.02,6,[.3,.22,.15]);
-  box(-.3,2.85,-.3,.6,.1,.6,[1,.85,.55],true);
-  // стол и терминал
-  box(-1.4,0,-2.7,2.8,.85,.8,[.3,.2,.12]);solid(-1.4,-2.7,2.8,.8);
-  box(-.6,.85,-2.6,1.2,.8,.3,[.2,.2,.22]);
-  box(-.5,.95,-2.29,1,.6,.01,[.15,.75,.3],true);
-  box(-.4,.86,-2.15,.8,.05,.25,[.15,.15,.17]);
-  // кровать
-  box(-3.7,0,-.6,1.3,.45,2.4,[.25,.3,.45]);box(-3.6,.45,-.5,1.1,.15,.5,[.8,.8,.75]);solid(-3.7,-.6,1.3,2.4);
-  // шкафы
-  for(let i=0;i<3;i++){
-    box(2.9,0,-2.6+i*1.1,.8,2.1,.9,[.24,.27,.3]);
-    for(let j=0;j<5;j++)box(2.88,.4+j*.32,-2.4+i*1.1,.02,.06,.1,j%2?[.2,1,.3]:[1,.6,.1],true);
-  }
-  solid(2.9,-2.6,.85,3.1);
-  // тарелки
-  for(const [x,z] of DISHES){
-    box(x-1.5,0,z-1.5,3,.5,3,[.35,.36,.4]);box(x-.35,.5,z-.35,.7,5,.7,[.55,.57,.62]);solid(x-1.5,z-1.5,3,3);
-    const N=12,R=4.2,p=(i,r)=>{const a=i/N*Math.PI*2,h=r*r*.11,y=Math.sin(a)*r;
-      return [x+Math.cos(a)*r, 6+y*.8+h*.6, z+h*.8-y*.6]};
-    for(let i=0;i<N;i++){
-      const c=i%2?[.72,.74,.78]:[.62,.65,.7];
-      tri([x,6,z],p(i,R/2),p(i+1,R/2),c);quad(p(i,R/2),p(i,R),p(i+1,R),p(i+1,R/2),c);
-    }
-    box(x-.15,7.5,z+1.9,.3,.3,.3,[.4,.4,.45]);
-    box(x+.9,.5,z+1,.5,1,.3,[.5,.4,.15]); // щиток
-  }
-  // деревья
-  for(let i=0;i<260;i++){
-    const a=rnd()*Math.PI*2,r=30+rnd()*28,x=Math.cos(a)*r,z=Math.sin(a)*r;
-    if(DISHES.some(d=>Math.hypot(x-d[0],z-d[1])<8)||busy(x,z))continue;
-    TREES.push([x,z]);
-    const h=4+rnd()*4,s=1+rnd();
-    box(x-.15,0,z-.15,.3,1.2,.3,[.22,.14,.1]);solid(x-.3,z-.3,.6,.6);
-    for(let k=0;k<3;k++){
-      const y=1+k*h*.22,w=s*(1-k*.22),top=[x,y+h*.42,z],c=[.1,.24+k*.03,.19];
-      const q=j=>[x+Math.cos(j/9*6.283)*w*1.3,y,z+Math.sin(j/9*6.283)*w*1.3];
-      for(let j=0;j<9;j++)tri(q(j+1),q(j),top,c);
-    }
-  }
 });
+// квадроцикл (смотрит в сторону -Z)
+const quadParts=[[-.45,.45,-.9,.9,.35,1.8,[.6,.34,.08]],[-.3,.8,-.1,.6,.2,.9,[.07,.07,.07]],
+  [-.55,1.05,-.75,1.1,.08,.1,[.15,.15,.17]],[-.15,.7,-.95,.3,.2,.08,[1,.95,.7]]];
+for(const a of [-.75,.4])for(const b of [-1,.45])quadParts.push([a,0,b,.35,.65,.65,[.05,.05,.05]]);
+const quadDyn={buf:gl.createBuffer(),n:0};
+function buildQuad(x,z,yaw){
+  const d=[],c=Math.cos(yaw),s=Math.sin(yaw);sink=()=>d;
+  for(const [bx,by,bz,w,h,t,col] of quadParts){
+    const p=(i,j,k)=>{const lx=bx+w*i,lz=bz+t*k;return [x+c*lx+s*lz,by+h*j,z-s*lx+c*lz]};
+    const f=(a,b,cc,e)=>quad(p(...a),p(...b),p(...cc),p(...e),col);
+    f([0,0,1],[1,0,1],[1,1,1],[0,1,1]);f([1,0,0],[0,0,0],[0,1,0],[1,1,0]);f([0,0,0],[0,0,1],[0,1,1],[0,1,0]);
+    f([1,0,1],[1,0,0],[1,1,0],[1,1,1]);f([0,1,1],[1,1,1],[1,1,0],[0,1,0]);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER,quadDyn.buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.DYNAMIC_DRAW);
+  quadDyn.n=d.length/10;
+}
 const stars=mesh(({box})=>{
   for(let i=0;i<220;i++){
     const a=rnd()*6.283,e=.1+rnd()*1.3,r=120;
@@ -244,7 +287,7 @@ const stars=mesh(({box})=>{
     box(Math.cos(a)*Math.cos(e)*r,Math.sin(e)*r,Math.sin(a)*Math.cos(e)*r,.3,.3,.3,[b,b,b],true);
   }
 });
-const beacon=mesh(({box})=>box(-.2,0,-.2,.4,.4,.4,[1,.12,.08],true));
+const beacon=mesh(({box})=>box(-.5,0,-.5,1,1,1,[1,.12,.08],true));
 const figure=mesh(({box})=>{
   const c=[.012,.012,.018];
   box(-.25,0,-.1,.15,1.2,.2,c,true);box(.1,0,-.1,.15,1.2,.2,c,true);
@@ -285,81 +328,150 @@ const knock=()=>[0,350,700].forEach(t=>setTimeout(()=>beep(70,.18,.5,'sine'),t))
 
 // ---------- игра ----------
 const TEXTS=[
-  'Ровный пульс. Похоже на пульсар. Ничего необычного.',
-  'Треск и обрывки чьего-то метеопрогноза.',
-  'Три коротких тона. Пауза. Три коротких тона.',
-  'Спутник, которого нет в каталоге.',
-  'Голос диктует числа. Последнее число — номер вашей смены.',
-  'Запись шагов по снегу. Длительность: 40 секунд.',
-  'Сигнал идёт не из космоса. Источник: 200 метров.',
-  'Ваш голос: «Не открывай, если постучат».'
+  'Ровный пульс. Похоже на пульсар.','Треск и обрывки чьего-то метеопрогноза.',
+  'Три коротких тона. Пауза. Три коротких тона.','Спутник, которого нет в каталоге.',
+  'Шум, похожий на дыхание. Помечен как помеха.','Старая навигационная передача без адресата.'
 ];
-let day=1;try{day=+localStorage.getItem('ts_day')||1}catch(e){}
-const P={x:0,z:1,yaw:0,pitch:0};
+// сюжет: по одной главе на смену
+const DAYS=[
+ {t:'Смена 1. Новый оператор',at:CAR,place:'грузовик на южной дороге',
+  brief:'Диспетчер: «Добро пожаловать. Норма — три сигнала за ночь.\nОператор Лебедев, ваш предшественник, уехал в обход и не вернулся. Его грузовик стоит на южной дороге. Посмотрите, нет ли там записей».',
+  note:'Листок в бардачке.\n«Третья антенна принимает то, чего нет на небе. Я поехал на восточную станцию проверить кабель. Если вернусь и не вспомню эту записку — не верьте мне».'},
+ {t:'Смена 2. Восточная станция',at:EAST,place:'восточная станция',
+  brief:'Диспетчер: «Антенны стали отказывать. Почините то, что сломается.\nИ заберите журнал на восточной станции. Это далеко, берите квадроцикл».',
+  note:'Журнал восточной станции.\n«Сигнал повторяется каждые 26 часов. Это голос. Он называет фамилии дежурных. Сегодня назвал мою. Кабель уходит к озеру, хотя по схеме там ничего нет».'},
+ {t:'Смена 3. Озеро',at:[LAKE[0]-LAKE[2]-1,LAKE[1]],place:'западный берег озера',
+  brief:'Диспетчер: «По нашим схемам никакого кабеля к озеру нет. Проверьте берег».',
+  note:'Диктофон в траве. Голос Лебедева:\n«Оно отвечает из-под воды. Не радио — кто-то повторяет за антеннами. Мои слова тоже. Следующий ключ у Веры, на западной станции».'},
+ {t:'Смена 4. Западная станция',at:WEST,place:'западная станция',
+  brief:'Диспетчер: «Вера Сомова? Она уволилась восемь лет назад. Западная станция закрыта. Хорошо, посмотрите».',
+  note:'Письмо Веры.\n«Мы сами первыми отправили передачу — из старого дома лесника, до постройки станции. Всё, что мы принимаем, это её эхо. Но эхо не должно становиться умнее».'},
+ {t:'Смена 5. Дом лесника',at:[HOUSE[0]+1,HOUSE[1]],place:'дом лесника',
+  brief:'Диспетчер молчит. На терминале только строка: «ДОМ НА ЮГО-ЗАПАДЕ».',
+  note:'Катушка плёнки на столе.\nНа ней ваш голос: «Если слышишь это, ты уже седьмой раз на первой смене. Выключить можно только на мачте и из бункера. Сначала мачта».'},
+ {t:'Смена 6. Мачта',at:[MAST[0],MAST[1]+3],place:'радиомачта на юго-востоке',
+  brief:'Диспетчер: «Мы не присылали вам никаких сообщений вчера. Что вы делаете?»',
+  note:'Вы открыли щиток мачты. Внутри записка вашим почерком и ключ от передатчика.\n«Дальше решать тебе. Я каждый раз выбирал по-разному».'},
+ {t:'Смена 7. Последняя передача',at:null,place:'терминал в бункере',
+  brief:'Связи с диспетчером нет. Запишите три сигнала. Потом терминал задаст один вопрос.',note:''}
+];
+const store={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:+v}catch(e){return d}},
+  set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let day=store.get('ts_day',1);
+const P={x:0,z:1,yaw:0,pitch:0,y:0,vy:0};
+const Q={x:8,z:7,yaw:0,v:0,fuel:100};
+let riding=false,running_=false,ducking=false,stamina=100,eye=1.7;
 let got=0,broken=-1,target,progress=0,recording=false,fix=0,holding=false,running=false;
-let fig=null,figT=25,ufoT=0,knockT=60,msgT=0,lamp=1,time=0,steps=0;
+let noteFound=store.get('ts_note',0)===day,fig=null,figT=40,ufoT=0,knockT=60,msgT=0,lamp=1,time=0,steps=0;
+const chapter=()=>DAYS[Math.min(day,7)-1];
 
 function say(t,s=5){$('msg').textContent=t;msgT=s}
+const storyOpen=()=>$('story').style.display==='flex';
+function story(title,text,buttons=[['Дальше']]){
+  $('stitle').textContent=title;$('stext').textContent=text;$('sbtns').textContent='';
+  for(const [label,fn] of buttons){const b=document.createElement('button');b.textContent=label;
+    b.onclick=()=>{$('story').style.display='none';if(fn)fn()};$('sbtns').appendChild(b);$('sbtns').append(' ')}
+  $('story').style.display='flex';holding=false;
+}
 function newSignal(){target={f:8+Math.random()*84,p:8+Math.random()*84};progress=0;recording=false}
 function quality(){
   const df=Math.abs($('f').value-target.f),dp=Math.abs($('p').value-target.p);
   return Math.max(0,1-df/30)*Math.max(0,1-dp/30);
 }
 function openTerm(){
-  if(broken>=0){say('Нет связи с антенной '+(broken+1)+'. Ищите красный огонь.');beep(120,.4);return}
-  if(got>=3){say('Норма выполнена. Пора спать.');return}
+  if(broken>=0){say('Нет связи с антенной '+(broken+1)+'. Смотрите карту.');beep(120,.4);return}
+  if(got>=3){
+    if(day===7){finale();return}
+    say(noteFound?'Норма выполнена. Пора спать.':'Норма выполнена. Осталось: '+chapter().place+'.');return}
   $('term').style.display='flex';$('tinfo').textContent='Сигнал '+(got+1)+' из 3';
 }
 function closeTerm(){$('term').style.display='none';recording=false;progress=0}
 $('close').onclick=closeTerm;
 $('dl').onclick=()=>{recording=true;beep(600,.1)};
 function received(){
-  const i=Math.min(TEXTS.length-1,Math.floor(Math.random()*4)+(day>1&&got===2?Math.min(day,4):0));
-  got++;closeTerm();beep(880,.15);say(TEXTS[i],8);newSignal();
-  if(got===2||(day>2&&got===1)){broken=Math.floor(Math.random()*3);fix=0;setTimeout(()=>{beep(200,.6);say('АВАРИЯ: антенна '+(broken+1)+' не отвечает.')},8000)}
+  got++;closeTerm();beep(880,.15);say(TEXTS[Math.floor(Math.random()*TEXTS.length)],7);newSignal();
+  if(got===2&&day>1){broken=(day-2)%3;fix=0;beep(200,.6);say('АВАРИЯ: антенна '+(broken+1)+' не отвечает.',7)}
+  if(got===3&&day===7)say('Терминал мигает. Подойдите ещё раз.',8);
+}
+function finale(){
+  const end=(t)=>()=>story('Конец',t,[['Начать заново',()=>{day=1;store.set('ts_day',1);store.set('ts_note',0);noteFound=false;reset();intro()}],['Остаться на станции']]);
+  story('Ответить?','На экране: «МЫ СЛЫШАЛИ ВАС. ОТВЕТЬТЕ».\nКлюч от передатчика у вас в руке.',[
+    ['Выключить передатчик',end('Вы поворачиваете ключ. Антенны одна за другой замирают. Впервые за семь ночей наступает рассвет, и никто не называет вашу фамилию.')],
+    ['Ответить',end('Вы говорите: «Я здесь». Через 26 часов на станцию приезжает новый оператор. Диспетчер называет ему вашу фамилию: он уехал в обход и не вернулся.')]]);
+}
+function intro(){const c=chapter();story(day>7?'Смена '+day:c.t,day>7?'Обычная смена. Почти обычная.':c.brief)}
+function reset(){
+  got=0;broken=-1;fig=null;figT=40;riding=false;Q.x=8;Q.z=7;Q.yaw=0;Q.v=0;Q.fuel=100;
+  P.x=-1.9;P.z=.5;P.y=0;P.yaw=-1.2;P.pitch=0;closeTerm();newSignal();
 }
 function sleep(){
-  day++;got=0;broken=-1;fig=null;closeTerm();newSignal();
-  try{localStorage.setItem('ts_day',day)}catch(e){}
-  P.x=-1.9;P.z=.5;say('Смена '+day+'. За окном всё так же ночь.',6);
+  day++;store.set('ts_day',day);noteFound=false;reset();intro();
 }
 // что сейчас можно сделать
 function near(x,z,r){return Math.hypot(P.x-x,P.z-z)<r}
+const needNote=()=>day<7&&!noteFound&&chapter().at;
 function action(){
-  if(broken>=0&&near(DISHES[broken][0]+1.1,DISHES[broken][1]+1.6,2.5))return 'fix';
+  if(riding)return 'off';
+  if(broken>=0&&near(DISHES[broken][0]+1.5,DISHES[broken][1]+1.6,3.2))return 'fix';
+  if(needNote()&&near(...chapter().at,4.5))return 'note';
   if(near(0,-1.6,1.3))return 'term';
-  if(near(-2.2,.5,1.2)&&got>=3)return 'sleep';
+  if(near(-2.2,.5,1.2)&&got>=3&&day!==7&&(noteFound||day>7))return 'sleep';
+  if(Q.fuel<95&&[[5.4,-1.1],[EAST[0]+4.4,EAST[1]-2.6],[WEST[0]+4.4,WEST[1]-2.6]].some(p=>near(...p,3)&&Math.hypot(Q.x-p[0],Q.z-p[1])<9))return 'fuel';
+  if(near(Q.x,Q.z,2.5))return 'ride';
   return null;
 }
 function press(){
+  if(!running||storyOpen())return;
   initAudio();holding=true;
   const a=action();
-  if(a==='term')openTerm();else if(a==='sleep')sleep();
+  if(a==='term')openTerm();
+  else if(a==='sleep')sleep();
+  else if(a==='note'){noteFound=true;store.set('ts_note',day);beep(520,.3,.15,'sine');story('Находка',chapter().note)}
+  else if(a==='fuel'){Q.fuel=100;say('Квадроцикл заправлен.')}
+  else if(a==='ride'){riding=true;ducking=false;P.yaw=Q.yaw;P.pitch=-.1;say('Джойстик: газ и руль.',3)}
+  else if(a==='off'){
+    for(const side of [1.4,-1.4,2.4,-2.4]){
+      const x=Q.x+Math.cos(Q.yaw)*side,z=Q.z-Math.sin(Q.yaw)*side;
+      if(!blocked(x,z)){riding=false;Q.v=0;P.x=x;P.z=z;break}
+    }
+  }
 }
+function jump(){if(running&&!riding&&P.y===0){P.vy=4.6;ducking=false}}
+function duck(){if(!riding)ducking=!ducking}
 
-// ---------- карта ----------
+// ---------- карта и журнал ----------
+const mapBg=document.createElement('canvas');mapBg.width=mapBg.height=360;
+{const g=mapBg.getContext('2d');g.translate(180,180);
+  g.fillStyle='#26361c';g.fillRect(-180,-180,360,360);
+  g.fillStyle='#12200f';for(const [x,z] of TREES)g.fillRect(Math.round(x)-1,Math.round(z)-1,2,2);
+  g.strokeStyle='#8a7048';g.lineWidth=3;for(const [a,b,c,e] of ROADS){g.beginPath();g.moveTo(a,b);g.lineTo(c,e);g.stroke()}
+  g.fillStyle='#2b5a80';g.beginPath();g.arc(LAKE[0],LAKE[1],LAKE[2],0,7);g.fill();}
 function drawMap(){
-  const g=$('mc').getContext('2d'),X=v=>Math.round(v+60);
-  const dot=(x,z,c,w=3)=>{g.fillStyle=c;g.fillRect(X(x)-(w>>1),X(z)-(w>>1),w,w)};
-  const line=(a,b,c,e,col,w)=>{const n=Math.ceil(Math.hypot(c-a,e-b));for(let i=0;i<=n;i++)dot(a+(c-a)*i/n,b+(e-b)*i/n,col,w)};
-  g.fillStyle='#26361c';g.fillRect(0,0,120,120);
-  for(const [x,z] of TREES)dot(x,z,'#12200f',2);
-  for(const rd of ROADS)line(...rd,'#7a6240',2);
-  g.fillStyle='#2b5a80';
-  for(let x=-LAKE[2];x<=LAKE[2];x++)for(let z=-LAKE[2];z<=LAKE[2];z++)
-    if(Math.hypot(x,z)<=LAKE[2])g.fillRect(X(LAKE[0]+x),X(LAKE[1]+z),1,1);
-  dot(0,0,'#d8d8c8',7);dot(...HOUSE,'#8a5a30',6);dot(...CAR,'#7f9a60',3);dot(...MAST,'#e05040',4);
-  DISHES.forEach(([x,z],i)=>dot(x,z,i===broken&&Math.sin(time*6)>0?'#ff2a1a':'#c8ccd8',5));
-  g.font='7px monospace';g.textAlign='center';g.fillStyle='#fff';
-  g.fillText('База',X(0),X(-6));g.fillText('Дом',X(HOUSE[0]),X(HOUSE[1]-6));g.fillText('Мачта',X(MAST[0]),X(MAST[1]-5));
-  g.fillText('Озеро',X(LAKE[0]),X(LAKE[1]+2));
-  DISHES.forEach(([x,z],i)=>g.fillText(i+1,X(x),X(z-4)));
-  for(let i=0;i<5;i++)dot(P.x-Math.sin(P.yaw)*i,P.z-Math.cos(P.yaw)*i,'#ffe040',i<2?3:1);
+  const g=$('mc').getContext('2d');g.setTransform(1,0,0,1,0,0);g.drawImage(mapBg,0,0);g.translate(180,180);
+  g.font='bold 11px monospace';g.textAlign='center';
+  const mark=(p,c,w,label)=>{g.fillStyle=c;g.fillRect(p[0]-w/2,p[1]-w/2,w,w);if(label){g.fillStyle='#fff';g.fillText(label,p[0],p[1]-w/2-3)}};
+  mark([0,0],'#d8d8c8',10,'База');mark(EAST,'#e0b060',8,'Восток');mark(WEST,'#e0b060',8,'Запад');
+  mark(HOUSE,'#8a5a30',8,'Дом');mark(MAST,'#e05040',6,'Мачта');mark(CAR,'#7f9a60',5,'Грузовик');
+  g.fillStyle='#fff';g.fillText('Озеро',LAKE[0],LAKE[1]+4);
+  DISHES.forEach((p,i)=>mark(p,i===broken&&Math.sin(time*6)>0?'#ff2a1a':'#c8ccd8',9,'А'+(i+1)));
+  mark([Q.x,Q.z],'#ff9020',5);
+  if(needNote()){g.strokeStyle='#ffe040';g.lineWidth=2;g.beginPath();g.arc(...chapter().at,9+Math.sin(time*4)*2,0,7);g.stroke()}
+  g.save();g.translate(P.x,P.z);g.rotate(-P.yaw);g.fillStyle='#ffe040';
+  g.beginPath();g.moveTo(0,-9);g.lineTo(5,5);g.lineTo(-5,5);g.fill();g.restore();
 }
 const mapOpen=()=>$('map').style.display==='flex';
-function toggleMap(){if(!running||$('term').style.display==='flex')return;$('map').style.display=mapOpen()?'none':'flex'}
-$('mapbtn').onclick=toggleMap;$('mclose').onclick=toggleMap;
-addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)toggleMap()});
+function toggleMap(){if(!running||storyOpen()||$('term').style.display==='flex')return;$('map').style.display=mapOpen()?'none':'flex'}
+function journal(){
+  if(!running||storyOpen()||mapOpen()||$('term').style.display==='flex')return;
+  const found=DAYS.slice(0,6).filter((d,i)=>i+1<day||(i+1===day&&noteFound)).map((d,i)=>(i+1)+'. '+d.note).join('\n\n');
+  const task=day>7?'':'\n\nЦель: 3 сигнала'+(needNote()?', затем '+chapter().place:'')+'.';
+  story('Журнал',(day>7?'':chapter().brief)+task+(found?'\n\n— Находки —\n\n'+found:''),[['Закрыть']]);
+}
+$('mapbtn').onclick=toggleMap;$('mclose').onclick=toggleMap;$('jbtn').onclick=journal;
+$('bRun').addEventListener('pointerdown',()=>running_=!running_);
+$('bDuck').addEventListener('pointerdown',duck);$('bJump').addEventListener('pointerdown',jump);
+addEventListener('keydown',e=>{if(e.repeat)return;
+  if(e.code==='KeyM')toggleMap();if(e.code==='KeyJ')journal();if(e.code==='Space'){e.preventDefault();jump()}if(e.code==='KeyC')duck()});
 
 // ---------- управление ----------
 let moveId=null,lookId=null,mo=[0,0],mv=[0,0],lp=[0,0];
@@ -391,26 +503,52 @@ const keys={};
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&!e.repeat&&running)press()});
 addEventListener('keyup',e=>{keys[e.code]=false;if(e.code==='KeyE')holding=false});
 addEventListener('blur',()=>{for(const k in keys)keys[k]=false;holding=false});
-$('go').onclick=()=>{initAudio();$('start').style.display='none';running=true;say('Смена '+day+'. Терминал ждёт.')};
+$('go').onclick=()=>{initAudio();$('start').style.display='none';running=true;reset();intro()};
 
-function blocked(x,z){
-  const r=.3;
-  return Math.abs(x)>55||Math.abs(z)>55||solids.some(s=>x>s[0]-r&&x<s[2]+r&&z>s[1]-r&&z<s[3]+r);
+function blocked(x,z,r=.3){
+  if(Math.abs(x)>HW||Math.abs(z)>HW)return true;
+  const c=grid.get(Math.floor(x/10)+','+Math.floor(z/10));
+  return !!c&&c.some(s=>x>s[0]-r&&x<s[2]+r&&z>s[1]-r&&z<s[3]+r);
 }
-
+function walk(dt,fx,fz){
+  const l=Math.max(1,Math.hypot(fx,fz)),moving=Math.hypot(fx,fz)>.1;
+  const sprint=(running_||keys.ShiftLeft||keys.ShiftRight)&&moving&&!ducking&&stamina>1;
+  stamina=Math.max(0,Math.min(100,stamina+(sprint?-14:10)*dt));
+  if(stamina<=1)running_=false;
+  const sp=(ducking?2:sprint?8:4.2)*dt/l,c=Math.cos(P.yaw),s=Math.sin(P.yaw);
+  const dx=(c*fx+s*fz)*sp,dz=(-s*fx+c*fz)*sp;
+  if(!blocked(P.x+dx,P.z))P.x+=dx;
+  if(!blocked(P.x,P.z+dz))P.z+=dz;
+  if(P.y===0)steps+=Math.hypot(dx,dz);
+  if(steps>1.6){steps=0;beep(60+Math.random()*30,.07,ducking?.04:.12,'triangle')}
+}
+function drive(dt,fx,fz){
+  const top=Q.fuel>0?19:2.5,want=-Math.max(-1,Math.min(1,fz))*(fz>0?6:top);
+  Q.v+=Math.max(-14*dt,Math.min(9*dt,want-Q.v));
+  const turn=-Math.max(-1,Math.min(1,fx))*1.9*dt*Math.max(-1,Math.min(1,Q.v/5));
+  Q.yaw+=turn;P.yaw+=turn;
+  const n=Math.ceil(Math.abs(Q.v*dt)/.3);
+  for(let i=0;i<n;i++){
+    const x=Q.x-Math.sin(Q.yaw)*Q.v*dt/n,z=Q.z-Math.cos(Q.yaw)*Q.v*dt/n;
+    if(blocked(x,z,.7)){Q.v=0;break}
+    Q.x=x;Q.z=z;
+  }
+  Q.fuel=Math.max(0,Q.fuel-Math.abs(Q.v)*dt*.04);
+  P.x=Q.x;P.z=Q.z;
+  if(Math.random()<dt*14)beep(38+Math.abs(Q.v)*4,.09,.09,'sawtooth');
+}
 function update(dt){
   time+=dt;
   if(msgT>0&&(msgT-=dt)<=0)$('msg').textContent='';
   const termOpen=$('term').style.display==='flex';
-  if(!termOpen){
+  if(!termOpen&&!storyOpen()&&!mapOpen()){
     const fx=mv[0]+(keys.KeyD?1:0)-(keys.KeyA?1:0), fz=mv[1]+(keys.KeyS?1:0)-(keys.KeyW?1:0);
-    const l=Math.max(1,Math.hypot(fx,fz)),sp=4.2*dt/l,c=Math.cos(P.yaw),s=Math.sin(P.yaw);
-    const dx=(c*fx+s*fz)*sp,dz=(-s*fx+c*fz)*sp;
-    if(!blocked(P.x+dx,P.z))P.x+=dx;
-    if(!blocked(P.x,P.z+dz))P.z+=dz;
-    steps+=Math.hypot(dx,dz);
-    if(steps>1.6){steps=0;beep(60+Math.random()*30,.07,.12,'triangle')}
+    if(riding)drive(dt,fx,fz);else walk(dt,fx,fz);
   }
+  P.vy-=13*dt;P.y=Math.max(0,P.y+P.vy*dt);if(P.y===0)P.vy=0;
+  eye+=((riding?1.85:ducking?1.05:1.7)-eye)*Math.min(1,dt*10);
+  $('bRun').className=running_?'on':'';$('bDuck').className=ducking?'on':'';
+  $('moves').style.display=riding?'none':'flex';
   // терминал
   const q=termOpen?quality():0;
   if(termOpen){
@@ -424,17 +562,17 @@ function update(dt){
     tone.frequency.value=200+q*400;
   }
   // ремонт
-  const a=running&&!termOpen?action():null;
+  const a=running&&!termOpen&&!storyOpen()?action():null;
   if(a==='fix'&&holding){
     fix+=dt/4;if(Math.random()<dt*8)beep(300+Math.random()*900,.04,.08);
     if(fix>=1){broken=-1;holding=false;say('Антенна снова в сети.');beep(880,.2)}
   }
   const b=$('act');b.style.display=a?'block':'none';
-  b.textContent=a==='fix'?'Чинить (держать) '+Math.floor(fix*100)+'%':a==='term'?'Терминал':a==='sleep'?'Лечь спать':'';
+  b.textContent=a==='fix'?'Чинить (держать) '+Math.floor(fix*100)+'%':{term:'Терминал',sleep:'Лечь спать',note:'Осмотреть',fuel:'Заправить',ride:'Сесть на квадроцикл',off:'Слезть'}[a]||'';
   // странности
   figT-=dt;
   if(!fig&&figT<=0){
-    const an=Math.random()*6.283;fig={x:P.x+Math.cos(an)*22,z:P.z+Math.sin(an)*22,seen:0};
+    const an=Math.random()*6.283;fig={x:P.x+Math.cos(an)*28,z:P.z+Math.sin(an)*28,seen:0};
     if(blocked(fig.x,fig.z)||(Math.abs(fig.x)<7&&Math.abs(fig.z)<6)){fig=null;figT=2}
   }
   if(fig){
@@ -449,7 +587,10 @@ function update(dt){
   }
   ufoT-=dt;
   lamp+=(1-lamp)*Math.min(1,dt*.7);
-  $('hud').textContent=`Смена ${day} · Сигналы ${got}/3`+(broken>=0?` · АВАРИЯ: антенна ${broken+1}`:got>=3?' · идите спать':'');
+  const dist=p=>Math.round(Math.hypot(P.x-p[0],P.z-p[1]))+' м';
+  $('hud').textContent=`Смена ${day} · Сигналы ${got}/3`+(broken>=0?` · АВАРИЯ: А${broken+1}, ${dist(DISHES[broken])}`:'')+
+    (needNote()?` · Цель: ${chapter().place}, ${dist(chapter().at)}`:got>=3?(day===7?' · к терминалу':' · идите спать'):'')+
+    (riding?`\nТопливо ${Math.ceil(Q.fuel)}% · ${Math.round(Math.abs(Q.v)*3.6)} км/ч`:stamina<99?`\nСилы ${Math.round(stamina)}%`:'');
 }
 
 let dayLight=1;
@@ -461,11 +602,19 @@ function render(){
   const sky=[[.018,.028,.055],[.55,.68,.8]],mix=sky[0].map((v,i)=>v+(sky[1][i]-v)*dayLight);
   gl.uniform3f(U.uSky,...mix);gl.uniform1f(U.uDay,dayLight);
   gl.clearColor(...mix,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  gl.uniform3f(U.uCam,P.x,1.7,P.z);gl.uniform1f(U.uYaw,P.yaw);gl.uniform1f(U.uPitch,P.pitch);
+  gl.uniform3f(U.uCam,P.x,eye+P.y,P.z);gl.uniform1f(U.uYaw,P.yaw);gl.uniform1f(U.uPitch,P.pitch);
   gl.uniform1f(U.uAsp,w/h);gl.uniform1f(U.uLamp,lamp*(Math.random()<.004*day?.3:1));
-  if(dayLight<.3)draw(stars,P.x,0,P.z);draw(world);
-  if(Math.sin(time*2)>0)draw(beacon,MAST[0],16,MAST[1]);
-  if(broken>=0&&Math.sin(time*6)>0)draw(beacon,DISHES[broken][0],9,DISHES[broken][1]+2);
+  if(dayLight<.3){gl.disable(gl.DEPTH_TEST);gl.uniform1f(U.uFog,0);draw(stars,P.x,0,P.z);gl.enable(gl.DEPTH_TEST)}
+  gl.uniform1f(U.uFog,1);
+  const fx=-Math.sin(P.yaw),fz=-Math.cos(P.yaw);
+  for(const c of CHUNKS){
+    const dx=c.x-P.x,dz=c.z-P.z,d=Math.hypot(dx,dz);
+    if(d<190&&(d<50||(dx*fx+dz*fz)/d>-.15))draw(c);
+  }
+  gl.uniform1f(U.uFog,.78);draw(far);
+  gl.uniform1f(U.uFog,.6);buildQuad(Q.x,Q.z,Q.yaw);draw(quadDyn);
+  if(Math.sin(time*2)>0)draw(beacon,MAST[0],24,MAST[1]);
+  if(broken>=0&&Math.sin(time*6)>0)draw(beacon,DISHES[broken][0],16,DISHES[broken][1]);
   if(fig){
     draw(figure,fig.x,0,fig.z);
   }
@@ -473,7 +622,7 @@ function render(){
 }
 
 document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
-newSignal();
+newSignal();buildQuad(Q.x,Q.z,Q.yaw);
 let last=performance.now();
 function frame(t){
   const dt=Math.min(.05,(t-last)/1000);last=t;
